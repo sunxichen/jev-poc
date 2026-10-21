@@ -75,6 +75,8 @@ def build_harness(
         ),
         config=config or AgentConfig(),
         clock=clock,
+        today=lambda: FIXED_NOW.date(),
+        now=lambda: FIXED_NOW,
     )
     harness = AgentHarness(
         agent=agent,

@@ -1,0 +1,341 @@
+"""快通道（DESIGN 5.1）：由 Jev 判断后直接执行已有技能。
+
+1. 一次 Jev 调用：D1（全部启用技能 + "以上都不匹配"，选项描述含不适用描述）和全部启用
+   技能的 D2 前置条件。状态按 D1、D2 的帧组装后取并集，含规则预解析结果和环境事实。
+2. 参数填充：规则解析 → D3 → param_filler 模型 → schema 校验（见 `params.py`）。
+3. 在子进程沙箱里执行技能脚本。
+4. D4 结果确认。
+
+任何一步不通过都以对应的回退原因结束，由调用方用新的 Tool SDK 宿主和新的轨迹从头
+执行慢通道。被选中的技能每次都记录使用统计，停用规则由技能库执行。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+from typing import Any, Literal
+
+from habit_agent.decision import (
+    Decision,
+    DecisionClient,
+    DecisionError,
+    WallClock,
+    assemble_state,
+    merge_states,
+)
+from habit_agent.events import EventType
+from habit_agent.executor import ExecResult, SkillExecutor
+from habit_agent.fast_path.params import FilledParam, ParamFiller
+from habit_agent.fast_path.questions import (
+    NO_MATCH,
+    match_question,
+    precondition_id,
+    precondition_questions,
+    verify_question,
+)
+from habit_agent.library import SkillLibrary, SkillVersion, UsageRecord, UseOutcome
+from habit_agent.llm import LLMClient, ModelConfig
+from habit_agent.metering import Clock, Meter
+from habit_agent.scenarios import Outcome, ScenarioSet
+from habit_agent.tools_sdk import ToolHost, ToolResult
+from habit_agent.trace import TraceRecorder
+
+Emit = Callable[[EventType, dict[str, Any]], None]
+FallbackReason = Literal[
+    "no_match",
+    "low_confidence",
+    "precondition_failed",
+    "param_missing",
+    "param_invalid",
+    "exec_error",
+    "verify_failed",
+]
+
+
+@dataclass(frozen=True)
+class FastPathReport:
+    """快通道对一条请求做的全部工作。`hit` 与 `fallback_reason` 都为假时表示快通道没有
+    接手（D1 为 shadow），请求照常走慢通道。"""
+
+    trace_id: str
+    hit: bool
+    fallback_reason: FallbackReason | None = None
+    detail: str | None = None
+    skill: str | None = None
+    skill_version: int | None = None
+    decisions: tuple[Decision, ...] = ()
+    params: tuple[FilledParam, ...] = ()
+    execution: ExecResult | None = None
+    outcome: Outcome | None = None
+    usage: UsageRecord | None = None
+
+
+class FastPath:
+    def __init__(
+        self,
+        *,
+        llm: LLMClient,
+        param_model: ModelConfig,
+        decisions: DecisionClient,
+        library: SkillLibrary,
+        scenarios: ScenarioSet,
+        executor: SkillExecutor,
+        clock: Clock,
+        now: WallClock,
+    ):
+        self._decisions = decisions
+        self._library = library
+        self._scenarios = scenarios
+        self._executor = executor
+        self._clock = clock
+        self._now = now
+        self._filler = ParamFiller(llm=llm, model=param_model, decisions=decisions)
+
+    def run(
+        self,
+        request_text: str,
+        *,
+        request_id: str,
+        today: date,
+        parsed: Mapping[str, str],
+        facts: Sequence[str],
+        recorder: TraceRecorder,
+        meter: Meter,
+        emit: Emit,
+    ) -> FastPathReport:
+        run = _Run(self, request_text, request_id, today, recorder, meter, emit)
+        recorder.request(request_text)
+        return run.execute(parsed, facts)
+
+    def _record_use(self, name: str, outcome: UseOutcome) -> UsageRecord:
+        return self._library.record_use(name, outcome, at=self._now().isoformat())
+
+
+class _Run:
+    """一次快通道执行的过程状态。"""
+
+    def __init__(
+        self,
+        owner: FastPath,
+        request_text: str,
+        request_id: str,
+        today: date,
+        recorder: TraceRecorder,
+        meter: Meter,
+        emit: Emit,
+    ):
+        self._o = owner
+        self._text = request_text
+        self._request_id = request_id
+        self._today = today
+        self._recorder = recorder
+        self._meter = meter
+        self._emit = emit
+        self._decisions: list[Decision] = []
+        self._skill: SkillVersion | None = None
+        self._params: tuple[FilledParam, ...] = ()
+        self._execution: ExecResult | None = None
+
+    def execute(self, parsed: Mapping[str, str], facts: Sequence[str]) -> FastPathReport:
+        skills = self._o._library.active_skills()
+        selected = self._select(skills, parsed, facts)
+        if isinstance(selected, FastPathReport):
+            return selected
+        skill = self._skill = selected
+
+        fill = self._o._filler.fill(
+            skill,
+            self._text,
+            today=self._today,
+            request_id=self._request_id,
+            recorder=self._recorder,
+            meter=self._meter,
+            emit=self._emit,
+        )
+        self._decisions += fill.decisions
+        self._params = fill.params
+        if fill.missing:
+            usage = self._o._record_use(skill.name, "param_failed")
+            return self._fallback(
+                "param_missing", "缺少必填参数：" + "、".join(fill.missing), usage
+            )
+        if fill.errors:
+            usage = self._o._record_use(skill.name, "param_failed")
+            return self._fallback("param_invalid", "；".join(fill.errors), usage)
+
+        host = ToolHost(self._o._scenarios.tools(), meter=self._meter, clock=self._o._clock)
+        self._emit(
+            "script_started",
+            {"skill": skill.name, "version": skill.version, "params": fill.values},
+        )
+        result = self._execution = self._o._executor.run(
+            skill.script, fill.values, _TracedTools(host, self._recorder)
+        )
+        self._emit(
+            "script_finished",
+            {
+                "skill": skill.name,
+                "version": skill.version,
+                "ok": result.ok,
+                "latency_ms": result.latency_ms,
+                "tool_calls": result.tool_calls,
+                "summary": result.summary,
+                "error": (
+                    None
+                    if result.error is None
+                    else {"kind": result.error.kind, "message": result.error.message}
+                ),
+            },
+        )
+        if result.error is not None:
+            usage = self._o._record_use(skill.name, "exec_error")
+            detail = f"技能脚本执行失败（{result.error.kind}）：{result.error.describe()}"
+            return self._fallback("exec_error", detail[:2000], usage)
+
+        verify = self._verify(skill, result.summary or "")
+        if verify is not None:
+            usage = self._o._record_use(skill.name, "verify_failed")
+            return self._fallback("verify_failed", verify, usage)
+
+        usage = self._o._record_use(skill.name, "succeeded")
+        assert result.output is not None
+        answer = result.output.get("answer")
+        outcome = Outcome(
+            answer=answer if isinstance(answer, str) else result.summary,
+            artifacts=host.artifacts,
+        )
+        return self._report(hit=True, outcome=outcome, usage=usage)
+
+    def _select(
+        self, skills: list[SkillVersion], parsed: Mapping[str, str], facts: Sequence[str]
+    ) -> SkillVersion | FastPathReport:
+        """D1 + D2：选出技能，或给出回退 / 不接手的结论。"""
+        points = self._o._decisions.points
+        context = {"request": self._text, "parsed": dict(parsed) or None, "facts": list(facts)}
+        state = merge_states(
+            assemble_state(points["D1"], context), assemble_state(points["D2"], context)
+        )
+        try:
+            decisions = self._o._decisions.ask(
+                state,
+                [match_question(skills), *precondition_questions(skills)],
+                request_id=self._request_id,
+                trace_id=self._recorder.trace.trace_id,
+                meter=self._meter,
+                emit=self._emit,
+            )
+        except DecisionError as exc:
+            return self._fallback("low_confidence", f"决策后端不可用：{exc}")
+        self._decisions += decisions
+        by_id = {decision.question.id: decision for decision in decisions}
+        match = by_id.get("D1")
+        if match is None or not match.governs:
+            return self._report(hit=False, detail="D1 不是 active，快通道不接手")
+
+        picked = match.answer.picked
+        if picked == NO_MATCH:
+            return self._fallback(
+                "no_match", f"D1 选中以上都不匹配（{match.answer.winner_prob:.2f}）"
+            )
+        skill = next((s for s in skills if s.name == picked), None)
+        if skill is None or not match.passed:
+            return self._fallback(
+                "low_confidence",
+                f"D1 胜出项 {picked} 的把握 {match.answer.winner_prob:.2f} "
+                f"低于阈值 {match.point.threshold:.2f}",
+            )
+        self._skill = skill
+
+        failed = [
+            decision
+            for i in range(len(skill.preconditions))
+            if (decision := by_id.get(precondition_id(skill.name, i))) is not None
+            and decision.governs
+            and not decision.passed
+        ]
+        if failed:
+            listed = "；".join(
+                f"{d.question.text}（yes {d.answer.winner_prob:.2f} < {d.point.threshold:.2f}）"
+                for d in failed
+            )
+            return self._fallback("precondition_failed", f"前置条件不满足：{listed}")
+        return skill
+
+    def _verify(self, skill: SkillVersion, summary: str) -> str | None:
+        """D4。返回不通过的原因；通过（或 D4 不生效）时返回 None。"""
+        point = self._o._decisions.points["D4"]
+        context = {"request": self._text, "skill": skill.name, "summary": summary}
+        try:
+            decisions = self._o._decisions.ask(
+                assemble_state(point, context),
+                [verify_question()],
+                request_id=self._request_id,
+                trace_id=self._recorder.trace.trace_id,
+                meter=self._meter,
+                emit=self._emit,
+            )
+        except DecisionError as exc:
+            return f"决策后端不可用，无法确认结果：{exc}"
+        self._decisions += decisions
+        for decision in decisions:
+            if decision.governs and not decision.passed:
+                return (
+                    f"D4 结果确认 yes {decision.answer.winner_prob:.2f} "
+                    f"低于阈值 {decision.point.threshold:.2f}"
+                )
+        return None
+
+    def _fallback(
+        self, reason: FallbackReason, detail: str, usage: UsageRecord | None = None
+    ) -> FastPathReport:
+        report = self._report(hit=False, reason=reason, detail=detail, usage=usage)
+        self._emit(
+            "fallback",
+            {
+                "reason": reason,
+                "detail": detail,
+                "skill": report.skill,
+                "skill_status": usage.status if usage else None,
+                "skill_disabled": usage.disabled_now if usage else False,
+            },
+        )
+        return report
+
+    def _report(
+        self,
+        *,
+        hit: bool,
+        reason: FallbackReason | None = None,
+        detail: str | None = None,
+        outcome: Outcome | None = None,
+        usage: UsageRecord | None = None,
+    ) -> FastPathReport:
+        return FastPathReport(
+            trace_id=self._recorder.trace.trace_id,
+            hit=hit,
+            fallback_reason=reason,
+            detail=detail,
+            skill=self._skill.name if self._skill else None,
+            skill_version=self._skill.version if self._skill else None,
+            decisions=tuple(self._decisions),
+            params=self._params,
+            execution=self._execution,
+            outcome=outcome,
+            usage=usage,
+        )
+
+
+class _TracedTools:
+    """把技能脚本的工具调用写进快通道的轨迹，再交给宿主执行。"""
+
+    def __init__(self, host: ToolHost, recorder: TraceRecorder):
+        self._host = host
+        self._recorder = recorder
+
+    def call(self, name: str, args: Mapping[str, Any]) -> ToolResult:
+        self._recorder.tool_call(name, dict(args))
+        result = self._host.call(name, args)
+        self._recorder.tool_result(name, result.ok, result.content())
+        return result

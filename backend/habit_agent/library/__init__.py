@@ -9,7 +9,13 @@ from habit_agent.library.skill import (
     SkillStatus,
     SkillVersion,
 )
-from habit_agent.library.store import SKILL_NAME_PATTERN, SkillExistsError, SkillLibrary
+from habit_agent.library.store import (
+    SKILL_NAME_PATTERN,
+    SkillExistsError,
+    SkillLibrary,
+    UsageRecord,
+    UseOutcome,
+)
 
 __all__ = [
     "FILL_BY_VALUES",
@@ -23,4 +29,6 @@ __all__ = [
     "SkillLibrary",
     "SkillStatus",
     "SkillVersion",
+    "UsageRecord",
+    "UseOutcome",
 ]

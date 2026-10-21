@@ -1,9 +1,12 @@
-"""命令行：对一条请求运行 HabitAgent，打印路径、检查结果和单次计量。
+"""命令行：在同一个技能库上依次运行一条或多条请求，打印路径、检查结果和单次计量。
 
 示例（在 backend/ 下）：
   uv run habit-agent run "统计华东区9月的销售额，做成表格" \\
       --truth '{"dept":"华东","month":"2026-09","metric":"销售额","output_format":"表格"}'
-  uv run habit-agent run --sample --seed 3
+  uv run habit-agent run --sample --seed 3 --count 2
+  # 冷启动 → 命中：两条请求，--truth 按顺序与请求一一对应
+  uv run habit-agent run "统计华东区9月的销售额，做成表格" "请把华南部门8月的订单数整理成图表" \\
+      --truth '{...}' --truth '{...}'
 """
 
 from __future__ import annotations
@@ -38,12 +41,18 @@ from habit_agent.trace import TraceStore
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="habit-agent", description="HabitAgent PoC 命令行")
     commands = parser.add_subparsers(dest="command", required=True)
-    run = commands.add_parser("run", help="处理一条请求")
-    run.add_argument("text", nargs="?", help="请求原文；与 --sample 二选一")
+    run = commands.add_parser("run", help="依次处理一条或多条请求（共用技能库）")
+    run.add_argument("text", nargs="*", help="请求原文，可以给多条；与 --sample 二选一")
     run.add_argument("--scenario", default="s1", help="判卷用的场景 id（默认 s1）")
-    run.add_argument("--truth", help="真实参数 JSON，提供后由检查器判卷")
+    run.add_argument(
+        "--truth",
+        action="append",
+        default=[],
+        help="真实参数 JSON，提供后由检查器判卷；多条请求时按顺序每条给一个",
+    )
     run.add_argument("--sample", action="store_true", help="用 S1 参数采样器和请求模板生成请求")
     run.add_argument("--seed", type=int, default=0, help="--sample 的随机种子")
+    run.add_argument("--count", type=int, default=1, help="--sample 生成的请求条数")
     run.add_argument("--workdir", type=Path, help="运行目录（默认 runtime/cli）")
     run.add_argument("--quiet", action="store_true", help="不打印逐步过程")
     args = parser.parse_args(argv)
@@ -52,13 +61,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     workdir: Path = args.workdir or settings.runtime_dir / "cli"
     s1 = S1Scenario.create(workdir / "scenarios" / "s1")
 
+    requests: list[tuple[str, dict[str, Any] | None]] = []
     if args.sample:
         rng = random.Random(args.seed)
-        truth: dict[str, Any] | None = s1.sample_params(rng)
-        text = s1.render_request(truth, rng)
+        for _ in range(args.count):
+            params = s1.sample_params(rng)
+            requests.append((s1.render_request(params, rng), params))
     elif args.text:
-        text = args.text
-        truth = json.loads(args.truth) if args.truth else None
+        if args.truth and len(args.truth) != len(args.text):
+            parser.error("--truth 的个数必须与请求条数相同")
+        truths = [json.loads(item) for item in args.truth] or [None] * len(args.text)
+        requests = list(zip(args.text, truths, strict=True))
     else:
         parser.error("需要请求原文，或使用 --sample")
 
@@ -86,11 +99,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         decisions=decisions,
         config=settings.agent,
     )
-    print(f"请求：{text}")
-    if truth is not None:
-        print(f"真实参数：{json.dumps(truth, ensure_ascii=False)}")
+    results: list[RequestResult] = []
     try:
-        result = agent.handle(Request(text=text, scenario=args.scenario, truth=truth))
+        for index, (text, truth) in enumerate(requests, start=1):
+            if len(requests) > 1:
+                print(f"\n========== 第 {index} 条请求 ==========")
+            print(f"请求：{text}")
+            if truth is not None:
+                print(f"真实参数：{json.dumps(truth, ensure_ascii=False)}")
+            result = agent.handle(Request(text=text, scenario=args.scenario, truth=truth))
+            _print_result(result)
+            results.append(result)
     except LLMError as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
@@ -98,8 +117,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         llm.close()
         jev.close()
 
-    _print_result(result)
-    return 1 if result.check is not None and not result.check.passed else 0
+    if len(results) > 1:
+        _print_comparison(results)
+    failed = any(r.check is not None and not r.check.passed for r in results)
+    return 1 if failed else 0
 
 
 def _print_event(event: Event) -> None:
@@ -119,6 +140,25 @@ def _print_event(event: Event) -> None:
         print(
             f"    {data['tool']}：{status}（{data['output_chars']} 字符，{data['latency_ms']} ms）"
         )
+    elif event.type == "param_filled":
+        source = _FILL_SOURCES[data["source"]]
+        if data["prob"] is not None:
+            source += f" {data['prob']:.2f}"
+        print(
+            f"    参数 {data['name']} = {json.dumps(data['value'], ensure_ascii=False)}［{source}］"
+        )
+    elif event.type == "script_started":
+        params = json.dumps(data["params"], ensure_ascii=False)
+        print(f"[快通道] 执行 {data['skill']} v{data['version']}：{params}")
+    elif event.type == "script_finished":
+        if data["ok"]:
+            status = f"完成：{data['summary']}"
+        else:
+            status = f"失败（{data['error']['kind']}）：{data['error']['message'][:300]}"
+        print(f"    {data['tool_calls']} 次工具调用 · {data['latency_ms']} ms · {status}")
+    elif event.type == "fallback":
+        disabled = "（技能已停用）" if data["skill_disabled"] else ""
+        print(f"[快通道] 回退：{data['reason']} · {data['detail'][:300]}{disabled}")
     elif event.type == "forge_started":
         print(f"[技能工坊] 开始处理 {data['trace_id']}")
     elif event.type == "decision_made":
@@ -149,6 +189,8 @@ def _print_event(event: Event) -> None:
         print(f"[技能工坊] {_GATE_OUTCOMES[data['outcome']]}{target}")
 
 
+_FILL_SOURCES = {"rule": "规则解析", "jev_choice": "Jev 选择", "llm": "模型生成"}
+
 _GATE_OUTCOMES = {
     "not_worth": "D5：不值得归纳，只记录",
     "discarded": "D6：丢弃",
@@ -168,7 +210,8 @@ def _print_result(result: RequestResult) -> None:
     cost = result.cost
     tokens = cost.llm_tokens
     print()
-    print(f"路径：{result.path}")
+    reason = f"（{result.fallback_reason}）" if result.fallback_reason else ""
+    print(f"路径：{result.path}{reason}")
     print(f"回答：{result.outcome.answer}")
     for artifact in result.outcome.artifacts:
         print(f"产物：{artifact.get('kind')} {artifact.get('path', '')}")
@@ -182,8 +225,16 @@ def _print_result(result: RequestResult) -> None:
         f"计量：大模型 {cost.llm_calls} 次 · 输入 {tokens.input_tokens}"
         f"（缓存命中 {tokens.cached_tokens}）· 输出 {tokens.output_tokens}"
         f" · 模型耗时 {cost.llm_ms} ms · 工具 {cost.tool_calls} 次 {cost.tool_ms} ms"
-        f" · 总耗时 {cost.total_ms} ms"
+        f" · Jev {cost.jev_calls} 次 {cost.jev_ms} ms · 总耗时 {cost.total_ms} ms"
     )
+    usage = result.fast.usage if result.fast is not None else None
+    if usage is not None:
+        stats = usage.stats
+        print(
+            f"技能统计：{usage.name}（{usage.status}）· 选中 {stats['matched']}"
+            f" · 成功 {stats['succeeded']} · 执行错误 {stats['exec_error']}"
+            f" · 确认失败 {stats['verify_failed']} · 效用 {usage.utility:.2f}"
+        )
     print(f"轨迹：{result.trace_path}")
     forge = result.forge
     if forge is not None:
@@ -197,6 +248,20 @@ def _print_result(result: RequestResult) -> None:
         )
         if forge.review_reason:
             print(f"待复核：{forge.review_reason}")
+
+
+def _print_comparison(results: list[RequestResult]) -> None:
+    print("\n========== 对比 ==========")
+    for index, result in enumerate(results, start=1):
+        cost = result.cost
+        tokens = cost.llm_tokens.input_tokens + cost.llm_tokens.output_tokens
+        verdict = result.check.verdict if result.check else "未判卷"
+        reason = f"（{result.fallback_reason}）" if result.fallback_reason else ""
+        print(
+            f"第 {index} 条：{result.path}{reason} · 检查 {verdict} · 大模型 {cost.llm_calls} 次"
+            f" {tokens} token · Jev {cost.jev_calls} 次 {cost.jev_ms} ms"
+            f" · 总耗时 {cost.total_ms} ms"
+        )
 
 
 if __name__ == "__main__":

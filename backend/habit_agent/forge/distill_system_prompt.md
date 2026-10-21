@@ -5,7 +5,7 @@
 - description：中文，几句话说明这个技能做什么、按什么步骤做。
 - when_to_use：英文。一段话描述什么样的请求应该使用这个技能，它会作为技能匹配的选项文本。
 - not_for：英文。写明措辞相似但不该使用这个技能的请求，例如跨多个对象的对比、趋势预测。
-- preconditions：英文是非问题的列表，每一条都是执行前必须回答 yes 的问题，例如 "Does the request involve exactly one department?"。枚举取值可以保留中文原文。
+- preconditions：英文是非问题的列表，每一条都是执行前必须回答 yes 的问题，例如 "Does the request involve exactly one department?"。枚举取值可以保留中文原文。回答前置条件时会同时提供代码算好的环境事实（格式见请求中的"环境事实"）；技能依赖数据存在时，加一条可以直接用事实回答的问题，例如 "According to the facts, does data exist for the requested month?"。
 - params_schema：JSON Schema（"type": "object"），列出技能脚本的全部参数并写明 required。每个参数写明 type，并且必须带 "x-fill-by"：格式固定、可用规则解析的写 "rule"（例如月份 YYYY-MM，同时给出 pattern）；有固定取值的写 "jev_choice"，并给出 enum；开放文本写 "llm"。枚举取值使用数据里的中文原文。
 - script：技能脚本 run.py 的完整 Python 源码，约定见下文。
 - 参数化：把请求里会变化、但能用同一套步骤处理的部分都做成参数（例如对象、时间、指标、交付格式），不要只覆盖这一次的取值。参数取值优先用数据里的规范取值（例如表中的编码或简称），并在 enum 中列全。

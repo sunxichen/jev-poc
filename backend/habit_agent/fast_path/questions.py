@@ -1,0 +1,66 @@
+"""快通道向 Jev 提的问题：D1 技能匹配、D2 前置条件、D3 枚举参数、D4 结果确认。
+
+问题文本与选项描述用英文（ADR-0003）；枚举取值保持中文原文。问题 id 在一次调用内唯一：
+`D1`、`D2.<技能名>.<序号>`、`D3.<参数名>`、`D4`。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from habit_agent.decision import Question
+from habit_agent.library import SkillVersion
+
+NO_MATCH = "none-of-the-above"
+"""D1 的"以上都不匹配"。带连字符，不可能与技能名（小写字母、数字、下划线）冲突。"""
+
+_OPTION_CHARS = 1000
+
+MATCH_TEXT = (
+    "Which skill should handle the user's request in the state? Each option describes what "
+    "a skill is for and what it is not for. Choose none-of-the-above when no skill fits the "
+    "request, or when the request is one of a skill's 'not for' cases."
+)
+NO_MATCH_OPTION = "None of the skills above fits this request."
+VERIFY_TEXT = (
+    "A skill was run to handle the user's request. The state gives the request, the skill's "
+    "name and the summary of what the skill did and found. Does this result completely "
+    "satisfy what the user asked for?"
+)
+
+
+def match_question(skills: Sequence[SkillVersion]) -> Question:
+    options: dict[str, str | None] = {
+        skill.name: f"{skill.when_to_use} Not for: {skill.not_for}"[:_OPTION_CHARS]
+        for skill in skills
+    }
+    options[NO_MATCH] = NO_MATCH_OPTION
+    return Question(id="D1", point="D1", primitive="choice", text=MATCH_TEXT, options=options)
+
+
+def precondition_id(skill: str, index: int) -> str:
+    return f"D2.{skill}.{index}"
+
+
+def precondition_questions(skills: Sequence[SkillVersion]) -> list[Question]:
+    return [
+        Question(id=precondition_id(skill.name, i), point="D2", primitive="noul", text=text)
+        for skill in skills
+        for i, text in enumerate(skill.preconditions)
+    ]
+
+
+def enum_question(name: str, spec: Mapping[str, Any]) -> Question:
+    text = f'Which value of the skill parameter "{name}" does the user\'s request ask for?'
+    description = spec.get("description")
+    if isinstance(description, str) and description.strip():
+        text += f" Parameter description: {description.strip()}"
+    options: dict[str, str | None] = {
+        str(value): f"The request means {value} for {name}." for value in spec["enum"]
+    }
+    return Question(id=f"D3.{name}", point="D3", primitive="choice", text=text, options=options)
+
+
+def verify_question() -> Question:
+    return Question(id="D4", point="D4", primitive="noul", text=VERIFY_TEXT)

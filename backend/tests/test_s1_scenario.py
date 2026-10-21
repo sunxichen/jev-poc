@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -131,3 +132,75 @@ def test_query_tool_is_read_only(s1: S1Scenario) -> None:
         query.func(sql="DELETE FROM orders")
     rows = query.func(sql="SELECT COUNT(*) AS n FROM orders")
     assert rows["rows"][0][0] > 0
+
+
+TODAY = date(2026, 10, 21)
+SEPTEMBER_COVERED = (
+    "Data exists for the requested month 2026-09 (the database covers 2026-01 to 2026-09)."
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "统计华东区9月的销售额，做成表格",
+            [
+                SEPTEMBER_COVERED,
+                "The request mentions exactly one department: 华东.",
+            ],
+        ),
+        (
+            "统计华南区11月的销售额，做成表格",
+            [
+                "No data exists for the requested month 2026-11: it is later than the latest "
+                "month with data (2026-09).",
+                "The request mentions exactly one department: 华南.",
+            ],
+        ),
+        (
+            "西南区十月份的客单价是多少",
+            [
+                "No data exists for the requested month 2026-10: it is later than the latest "
+                "month with data (2026-09).",
+                "The request mentions exactly one department: 西南.",
+            ],
+        ),
+        (
+            "对比华东和华南区2025年12月的销售额",
+            [
+                "No data exists for the requested month 2025-12: it is earlier than the earliest "
+                "month with data (2026-01).",
+                "The request mentions 2 departments: 华东, 华南.",
+            ],
+        ),
+        (
+            "上个月华北的订单数",
+            [
+                SEPTEMBER_COVERED,
+                "The request mentions exactly one department: 华北.",
+            ],
+        ),
+        (
+            "统计一下销售额",
+            [
+                "The request does not name a specific month.",
+                "The request does not mention any department.",
+            ],
+        ),
+    ],
+)
+def test_fact_provider_states_month_coverage_and_departments(
+    s1: S1Scenario, text: str, expected: list[str]
+) -> None:
+    assert s1.facts(text, TODAY) == expected
+
+
+def test_fact_provider_reads_coverage_from_the_data(tiny_s1: S1Scenario) -> None:
+    # tiny_s1 只有 2026-08 和 2026-09 的订单
+    assert tiny_s1.facts("华东2026年7月和8月的销售额", TODAY) == [
+        "No data exists for the requested month 2026-07: it is earlier than the earliest "
+        "month with data (2026-08).",
+        "Data exists for the requested month 2026-08 (the database covers 2026-08 to 2026-09).",
+        "The request mentions exactly one department: 华东.",
+    ]

@@ -1,31 +1,33 @@
 """HabitAgent 中间件主入口：处理一条请求。
 
-对外只有 `handle`。内部按 Harness 的三个挂载点组织：请求前（快通道，05）、
-工具返回后（入口裁剪，17）、任务结束后（技能工坊）。快通道接入之前，
-所有请求都交给慢通道。检查器判 pass 的轨迹交给技能工坊归纳；工坊同步运行，
-`handle` 在它完成后才返回（ADR-0005）。
+对外只有 `handle`。内部按 Harness 的三个挂载点组织：请求前（快通道）、工具返回后
+（入口裁剪，17）、任务结束后（技能工坊）。技能库有启用技能时先走快通道；命中就直接
+返回，回退时慢通道用新的 Tool SDK 宿主和新的轨迹从头执行。检查器判 pass 的慢通道
+轨迹交给技能工坊归纳；工坊同步运行，`handle` 在它完成后才返回（ADR-0005）。
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
-from habit_agent.decision import DecisionClient
+from habit_agent.decision import DecisionClient, WallClock, utc_now
 from habit_agent.events import EventBus, EventType
 from habit_agent.executor import SkillExecutor
+from habit_agent.fast_path import FallbackReason, FastPath, FastPathReport
 from habit_agent.forge import ForgeReport, SkillForge
 from habit_agent.library import SkillLibrary
 from habit_agent.llm import LLMClient
 from habit_agent.metering import Clock, Meter, PerRequestCost, default_clock, elapsed_ms
+from habit_agent.rules import parse_request
 from habit_agent.scenarios import CheckResult, Outcome, ScenarioSet
 from habit_agent.settings import AgentConfig
 from habit_agent.slow_path import SlowPath, slow_path_system_prompt
 from habit_agent.tools_sdk import ToolHost
-from habit_agent.trace import Trace, TraceStore
+from habit_agent.trace import Trace, TraceRecorder, TraceStore
 
 RequestPath = Literal["slow", "fast_hit", "fast_fallback"]
 
@@ -43,15 +45,18 @@ class Request:
 class RequestResult:
     request_id: str
     path: RequestPath
-    fallback_reason: str | None
+    fallback_reason: FallbackReason | None
     outcome: Outcome
     check: CheckResult | None
     trace: Trace
+    """产出最终结果的轨迹：命中时是快通道的轨迹，否则是慢通道的轨迹。"""
     trace_path: Path
     cost: PerRequestCost
-    """单次成本，不含技能工坊。"""
+    """单次成本（快通道与回退后的慢通道合计），不含技能工坊。"""
     forge: ForgeReport | None = None
     """技能工坊对这条请求做的工作；没有触发时为 None。"""
+    fast: FastPathReport | None = None
+    """快通道的过程；技能库没有启用技能时为 None。"""
 
 
 class HabitAgent:
@@ -67,6 +72,7 @@ class HabitAgent:
         config: AgentConfig,
         clock: Clock = default_clock,
         today: Callable[[], date] = date.today,
+        now: WallClock = utc_now,
         executor: SkillExecutor | None = None,
     ):
         self._scenarios = scenarios
@@ -75,8 +81,21 @@ class HabitAgent:
         self._events = events
         self._clock = clock
         self._today = today
+        executor = executor or SkillExecutor(
+            timeout_seconds=config.script_timeout_seconds, clock=clock
+        )
         self._slow_path = SlowPath(
             llm, model=config.models.agent, max_steps=config.slow_path_max_steps
+        )
+        self._fast_path = FastPath(
+            llm=llm,
+            param_model=config.models.param_filler,
+            decisions=decisions,
+            library=library,
+            scenarios=scenarios,
+            executor=executor,
+            clock=clock,
+            now=now,
         )
         self._forge = SkillForge(
             llm=llm,
@@ -84,8 +103,7 @@ class HabitAgent:
             library=library,
             scenarios=scenarios,
             traces=traces,
-            executor=executor
-            or SkillExecutor(timeout_seconds=config.script_timeout_seconds, clock=clock),
+            executor=executor,
             decisions=decisions,
             max_retries=config.forge_max_retries,
             clock=clock,
@@ -103,26 +121,46 @@ class HabitAgent:
         emit("request_received", {"text": request.text, "scenario": request.scenario})
 
         meter = Meter()
+        today = self._today()
+        facts = self._scenarios.facts(request.text, today)
+
+        fast: FastPathReport | None = None
+        if self._library.active_names():
+            recorder = self._traces.new_recorder()
+            fast = self._fast_path.run(
+                request.text,
+                request_id=request_id,
+                today=today,
+                parsed=parse_request(request.text, today),
+                facts=facts,
+                recorder=recorder,
+                meter=meter,
+                emit=emit,
+            )
+            if fast.hit:
+                assert fast.outcome is not None
+                return self._finish(
+                    request, request_id, started, meter, recorder, fast.outcome, emit, fast=fast
+                )
+            recorder.final({"fallback_reason": fast.fallback_reason, "detail": fast.detail}, None)
+            self._traces.save(recorder.trace)
+
         host = ToolHost(self._scenarios.tools(), meter=meter, clock=self._clock)
         recorder = self._traces.new_recorder()
         slow = self._slow_path.run(
             request.text,
-            system_prompt=slow_path_system_prompt(self._today()),
+            system_prompt=slow_path_system_prompt(today),
             host=host,
             recorder=recorder,
             meter=meter,
             emit=emit,
         )
         outcome = Outcome(answer=slow.answer, artifacts=host.artifacts)
-        check = self._check(request, outcome)
-        recorder.final(outcome.to_dict(), check.verdict if check else None)
-        trace_path = self._traces.save(recorder.trace)
+        result = self._finish(
+            request, request_id, started, meter, recorder, outcome, emit, fast=fast
+        )
 
-        cost = meter.snapshot(elapsed_ms(self._clock, started))
-        emit("metrics_updated", {"path": "slow", "cost": cost.to_dict()})
-
-        forge = None
-        if check is not None and check.passed:
+        if result.check is not None and result.check.passed:
             assert request.scenario is not None and request.truth is not None
             forge = self._forge.distill(
                 request_text=request.text,
@@ -131,17 +169,47 @@ class HabitAgent:
                 trace=recorder.trace,
                 emit=emit,
                 request_id=request_id,
+                facts=facts,
             )
+            result = replace(result, forge=forge)
+        return result
+
+    def _finish(
+        self,
+        request: Request,
+        request_id: str,
+        started: float,
+        meter: Meter,
+        recorder: TraceRecorder,
+        outcome: Outcome,
+        emit: Callable[[EventType, dict[str, Any]], None],
+        *,
+        fast: FastPathReport | None,
+    ) -> RequestResult:
+        check = self._check(request, outcome)
+        recorder.final(outcome.to_dict(), check.verdict if check else None)
+        trace_path = self._traces.save(recorder.trace)
+        cost = meter.snapshot(elapsed_ms(self._clock, started))
+        if fast is None or (not fast.hit and fast.fallback_reason is None):
+            path: RequestPath = "slow"
+        else:
+            path = "fast_hit" if fast.hit else "fast_fallback"
+        reason = fast.fallback_reason if fast is not None else None
+        usage = fast.usage.to_dict() if fast is not None and fast.usage is not None else None
+        emit(
+            "metrics_updated",
+            {"path": path, "fallback_reason": reason, "cost": cost.to_dict(), "skill_usage": usage},
+        )
         return RequestResult(
             request_id=request_id,
-            path="slow",
-            fallback_reason=None,
+            path=path,
+            fallback_reason=reason,
             outcome=outcome,
             check=check,
             trace=recorder.trace,
             trace_path=trace_path,
             cost=cost,
-            forge=forge,
+            fast=fast,
         )
 
     def _check(self, request: Request, outcome: Outcome) -> CheckResult | None:

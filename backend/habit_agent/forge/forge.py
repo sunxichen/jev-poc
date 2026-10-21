@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Literal
@@ -112,8 +112,13 @@ class SkillForge:
         trace: Trace,
         emit: Emit,
         request_id: str | None = None,
+        facts: Sequence[str] = (),
     ) -> ForgeReport:
-        """处理一条检查器判 pass 的轨迹：先过 D5、D6，需要新建时再归纳。"""
+        """处理一条检查器判 pass 的轨迹：先过 D5、D6，需要新建时再归纳。
+
+        `facts` 是事实提供器为这条请求算出的环境事实，交给模型参考，以便前置条件能用
+        事实来回答（例如所请求的月份有没有数据）。
+        """
         started = self._clock()
         meter = Meter()
         emit("forge_started", {"operation": "distill", "trace_id": trace.trace_id})
@@ -149,7 +154,9 @@ class SkillForge:
                 merge_target=plan.merge_target,
             )
             return self._finish(report, emit)
-        return self._generate(request_text, scenario_id, truth, trace, emit, plan, meter, started)
+        return self._generate(
+            request_text, scenario_id, truth, trace, emit, plan, meter, started, facts
+        )
 
     def _generate(
         self,
@@ -161,6 +168,7 @@ class SkillForge:
         plan: GatePlan,
         meter: Meter,
         started: float,
+        facts: Sequence[str],
     ) -> ForgeReport:
 
         def step(attempt: int, stage: ForgeStage, errors: list[str], **extra: Any) -> None:
@@ -182,7 +190,9 @@ class SkillForge:
             ChatMessage(role="system", content=distill_system_prompt()),
             ChatMessage(
                 role="user",
-                content=render_distill_request(request_text, trace, tools, self._traces.read_blob),
+                content=render_distill_request(
+                    request_text, trace, tools, self._traces.read_blob, facts=facts
+                ),
             ),
         ]
         expected = _final_content(trace)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +26,14 @@ def render_distill_request(
     trace: Trace,
     tools: Iterable[Tool],
     read_blob: Callable[[str], str],
+    *,
+    facts: Sequence[str] = (),
 ) -> str:
-    parts = ["## 用户请求", request_text, "", "## 可用工具"]
+    parts = ["## 用户请求", request_text]
+    if facts:
+        parts += ["", "## 环境事实（代码为这条请求算出，前置条件检查时会提供）"]
+        parts += [f"- {fact}" for fact in facts]
+    parts += ["", "## 可用工具"]
     for tool in tools:
         schema = json.dumps(tool.parameters, ensure_ascii=False)
         parts.append(f"- {tool.name}：{tool.description} 参数：{schema}")

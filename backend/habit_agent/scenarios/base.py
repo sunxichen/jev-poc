@@ -1,6 +1,6 @@
 """场景插件接口。
 
-每个场景提供请求模板、参数采样器、参考解法、检查器和 mock 工具；事实提供器、
+每个场景提供请求模板、参数采样器、参考解法、检查器、mock 工具和事实提供器；
 环境变化操作由后续 ticket 加入同一接口。场景实例持有自己的 mock 数据。
 """
 
@@ -9,6 +9,7 @@ from __future__ import annotations
 import random
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Literal, Protocol
 
 from habit_agent.tools_sdk import Tool
@@ -55,6 +56,13 @@ class Scenario(Protocol):
 
     def check(self, params: Params, outcome: Outcome) -> CheckResult: ...
 
+    def facts(self, request_text: str, today: date) -> list[str]:
+        """事实提供器（ADR-0006）：只读，为一条请求产出环境事实（英文自然语言）。
+
+        日期和数字的比较在这里由代码完成，结论交给 D2，Jev 不自己比较。
+        """
+        ...
+
 
 class ScenarioSet:
     """一次运行中注册的全部场景。慢通道拿到所有场景的工具，检查器按场景 id 选取。"""
@@ -77,3 +85,7 @@ class ScenarioSet:
 
     def tools(self) -> list[Tool]:
         return [tool for scenario in self for tool in scenario.tools()]
+
+    def facts(self, request_text: str, today: date) -> list[str]:
+        """每条请求运行一次全部场景的事实提供器，结果供所有技能的 D2 共用。"""
+        return [fact for scenario in self for fact in scenario.facts(request_text, today)]

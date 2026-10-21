@@ -14,7 +14,9 @@ from typing import Any
 from habit_agent.agent import Request
 from habit_agent.settings import AgentConfig
 from tests.conftest import HarnessFactory
+from tests.support.fake_decisions import noul
 from tests.support.fake_llm import answer
+from tests.support.fast_path_steps import no_match
 from tests.support.harness import AgentHarness
 from tests.support.s1_scripts import S1_COLD_START_STEPS, s1_cold_start_script
 from tests.support.s1_skills import (
@@ -292,7 +294,8 @@ def test_name_collision_gets_a_suffix(harness_factory: HarnessFactory) -> None:
         s1_cold_start_script(PARAMS)
         + [forge_reply(s1_skill(PARAMS))]
         + s1_cold_start_script(second)
-        + [forge_reply(s1_skill(second))]
+        + [forge_reply(s1_skill(second))],
+        decisions=[{"D5": noul(0.9)}, no_match()],
     )
 
     harness.agent.handle(REQUEST)

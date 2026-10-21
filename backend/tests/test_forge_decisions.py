@@ -16,6 +16,7 @@ from habit_agent.decision import DecisionError, DecisionPoints, Question
 from tests.conftest import HarnessFactory
 from tests.support.fake_decisions import ScriptedDecisions, choice, noul
 from tests.support.fake_llm import Step
+from tests.support.fast_path_steps import no_match
 from tests.support.harness import FIXED_NOW
 from tests.support.s1_scripts import s1_cold_start_script
 from tests.support.s1_skills import S1_SKILL_NAME, forge_reply, s1_skill
@@ -79,10 +80,13 @@ def test_low_d5_keeps_the_trace_out_of_the_library(harness_factory: HarnessFacto
 
 
 def learned(harness_factory: HarnessFactory, second: list[Step], decisions: list[Any]) -> Any:
-    """先让第一条请求归纳出 S1 技能（技能库为空时不问 D6），再准备第二条请求的脚本。"""
+    """先让第一条请求归纳出 S1 技能（技能库为空时不问 D6），再准备第二条请求的脚本。
+
+    第二条请求先经过快通道：D1 选"以上都不匹配"，回退到慢通道后才到技能工坊。
+    """
     harness = harness_factory(
         s1_cold_start_script(PARAMS) + [forge_reply(s1_skill(PARAMS))] + second,
-        decisions=[{"D5": noul(0.9)}, *decisions],
+        decisions=[{"D5": noul(0.9)}, no_match(), *decisions],
     )
     harness.agent.handle(REQUEST)
     assert harness.library.skill_names() == [S1_SKILL_NAME]
@@ -107,7 +111,7 @@ def test_d5_and_d6_see_only_their_frame(harness_factory: HarnessFactory) -> None
 
     harness.agent.handle(SECOND_REQUEST)
 
-    _, d5_call, d6_call = harness.decisions.calls
+    _, _, d5_call, d6_call = harness.decisions.calls
     expected_state = {"request": SECOND_REQUEST.text, "tool_sequence": TOOL_SEQUENCE}
     assert d5_call.state == expected_state
     assert d6_call.state == expected_state
@@ -125,7 +129,8 @@ def test_ledger_entry_has_every_design_field(harness_factory: HarnessFactory) ->
 
     result = harness.agent.handle(SECOND_REQUEST)
 
-    d5, d6 = harness.ledger.entries()[1:]
+    d5 = harness.ledger.entries(decision_id="D5.trace.worth_distill")[1]
+    [d6] = harness.ledger.entries(decision_id="D6.skill.dedup")
     assert d5.ts == FIXED_NOW.isoformat()
     assert (d5.request_id, d5.trace_id) == (result.request_id, result.trace.trace_id)
     assert (d5.decision_id, d6.decision_id) == ("D5.trace.worth_distill", "D6.skill.dedup")

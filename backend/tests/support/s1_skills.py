@@ -99,6 +99,7 @@ def s1_skill(case_params: dict[str, Any], **overrides: Any) -> dict[str, Any]:
             "Does the request involve exactly one department?",
             "Does the request ask about exactly one month?",
             "Is the requested metric one of 销售额, 订单数 or 客单价?",
+            "According to the facts, does data exist for the requested month?",
         ],
         "params_schema": S1_PARAMS_SCHEMA,
         "script": S1_SKILL_SCRIPT,
@@ -113,6 +114,14 @@ def miscalculating_script(factor: float = 1.1) -> str:
     return S1_SKILL_SCRIPT.replace(
         "def ADJUST(value):\n    return value",
         f"def ADJUST(value):\n    return round(value * {factor}, 2)",
+    )
+
+
+def narrow_script(only_dept: str = "华东") -> str:
+    """只认识一个部门的脚本：对其他部门抛 KeyError（能通过该部门的重放验证）。"""
+    return S1_SKILL_SCRIPT.replace(
+        'dept, month, metric = params["dept"]',
+        f'dept, month, metric = {{"{only_dept}": "{only_dept}"}}[params["dept"]]',
     )
 
 

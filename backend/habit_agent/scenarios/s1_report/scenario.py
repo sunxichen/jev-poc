@@ -6,9 +6,11 @@ import random
 import re
 import sqlite3
 from collections.abc import Sequence
+from datetime import date
 from pathlib import Path
 from typing import Any
 
+from habit_agent.rules import parse_months
 from habit_agent.scenarios.base import CheckResult, Outcome, Params
 from habit_agent.scenarios.s1_report.data import (
     COMPLETED,
@@ -121,6 +123,56 @@ class S1Scenario:
                 f"期望 {params['metric']}={expected}，实际数值 {found[:10]}"
             ],
         )
+
+    def facts(self, request_text: str, today: date) -> list[str]:
+        """S1 的事实提供器：请求提到的月份有没有数据、提到了哪些部门。"""
+        return [*self._month_facts(request_text, today), self._department_fact(request_text)]
+
+    def _month_facts(self, request_text: str, today: date) -> list[str]:
+        months = parse_months(request_text, today)
+        if not months:
+            return ["The request does not name a specific month."]
+        covered = self.months_with_data()
+        if not covered:
+            return [
+                f"No data exists for the requested month {m}: the database is empty."
+                for m in months
+            ]
+        first, last = covered[0], covered[-1]
+        facts: list[str] = []
+        for month in months:
+            if month in covered:
+                facts.append(
+                    f"Data exists for the requested month {month} "
+                    f"(the database covers {first} to {last})."
+                )
+            elif month > last:
+                facts.append(
+                    f"No data exists for the requested month {month}: it is later than "
+                    f"the latest month with data ({last})."
+                )
+            elif month < first:
+                facts.append(
+                    f"No data exists for the requested month {month}: it is earlier than "
+                    f"the earliest month with data ({first})."
+                )
+            else:
+                facts.append(
+                    f"No data exists for the requested month {month}: the database covers "
+                    f"{first} to {last} but has no orders in {month}."
+                )
+        return facts
+
+    def _department_fact(self, request_text: str) -> str:
+        rows = self._query("SELECT dept, full_name FROM departments ORDER BY rowid")
+        mentioned = [
+            dept for dept, full_name in rows if dept in request_text or full_name in request_text
+        ]
+        if not mentioned:
+            return "The request does not mention any department."
+        if len(mentioned) == 1:
+            return f"The request mentions exactly one department: {mentioned[0]}."
+        return f"The request mentions {len(mentioned)} departments: {', '.join(mentioned)}."
 
     def _metric_value(self, dept: str, month: str, metric: str) -> float | int:
         sql = (

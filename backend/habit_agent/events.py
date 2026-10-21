@@ -21,6 +21,10 @@ EventType = Literal[
     "skill_admitted",
     "skill_rejected",
     "decision_made",
+    "param_filled",
+    "script_started",
+    "script_finished",
+    "fallback",
 ]
 
 
