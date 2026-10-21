@@ -1,6 +1,6 @@
 # 12 UI 视觉原型（2 到 3 版）
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: 01
 
@@ -23,3 +23,32 @@ Parent: `.scratch/habit-agent/PRD.md`
 - 01 工程骨架（`01-scaffold.md`）
 
 ## Comments
+
+### 2026-10-21 用户选择：C 控制台版
+
+- 实现者：worker w12（claude-opus-5-5）。我们做了 3 版原型：A 报刊版、B 赛道版、C 控制台版。用户选定 **C 控制台版**作为 13、14、15、16 的视觉基准。
+- 截图存档：`.scratch/habit-agent/assets/ui-variant-C.png`（首屏），`ui-variant-C-scrolled.png`（中栏滚到底部，能看到计量区）。原型代码已删除。
+
+#### 布局要点
+
+- 页面占满一屏（`h-screen`），自上而下分三行：顶栏、结论条、三栏主体。各栏在自己内部滚动，整页不滚动。
+- **顶栏**：左侧是 "HabitAgent" 字标，中间是请求输入框（象牙底色，右侧小字标注当前剧本位置），然后是墨蓝圆角"发送"按钮，最后是"快通道 ●/○"和"入口裁剪 ●/○"两个开关。
+- **结论条**：淡墨蓝底色，依次放小字"结论"、17px 墨蓝大字结论（如"这次省了 92% 的 token，快了 11 倍"）和一行说明。
+- **左栏（约 250px）**：上面是剧本回合清单，已完成的打 ✓，当前回合用象牙底高亮并标"下一步"，下面有"模拟 N 次请求"按钮，对应回合 6。再往下是技能库列表：每项有 ●/○ 状态点、技能名、版本号、成功率细条，以及"成功 x/y"和状态文字。
+- **中栏（自适应宽度）**：快慢两条通道**按阶段对齐**，阶段依次是理解请求、摸清数据、取数、产出结果、核对。每行分三列：
+  - 第一列是阶段名，下面小字写"1 步 对 N 步"。
+  - 第二列是快通道这一步的内容：把握条、参数和来源标签、技能脚本调用，下面标出耗时。
+  - 第三列是慢通道对应的几轮思考，格式为"第 n 轮"、一句思考、等宽字体的工具调用，出错的轮次用"✕"写明原因。
+  - 栏头写"凭经验直接办 3.1 秒 · 1,240 token"和"从头想一遍 34.6 秒 · 15,800 token"。
+  - 中栏底部是本次计量（4 个小卡片和两条节省条）以及累计 token 迷你曲线（标出回本点）。
+- **右栏（约 360px）**：技能进化竖向时间线，每个节点有时间、回合、一句话描述、步骤小标签和版本徽标。下面是版本差异（v1→v2 diff，等宽字体，删除行划线，新增行淡墨蓝底），以及"回归用例 3/3 通过"等标签。
+- 决策编号（D1 到 D4）收进 ⓘ 详情里，正文只写"把握 94%"。把握条宽 24 个单位，用墨蓝填充，并用竖线刻度标出阈值。
+- 参数来源标签：Jev 选择用 `bg-tag text-brand`，规则解析用 `bg-code text-olive`，模型生成用 `bg-sand text-warm`，Jev 选择会附上概率。
+
+#### 视觉 token（kami）
+
+- 色板：paper `#f5f4ed`（底色）、ivory `#faf9f5`（输入框和高亮）、code `#f0eee6`、sand `#e8e6dc`（细条底色和次要按钮）、brand `#1b365d`（唯一强调色）、ink-light `#2d5a8a`、ink `#141413`、warm `#3d3d3a`、olive `#504e49`、stone `#6b6a64`（辅助文字）、line `#e8e6dc`、line-soft `#e5e3d8`、tint `#eef2f7`（结论条和 diff 新增行）、tag `#e4ecf5`、silver `#b0aea5`、mist `#b8b7b0`、pale `#d4d3cd`。
+- 字体：正文和标题用衬线栈 `"TsangerJinKai02", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", Georgia, serif`，代码用 `"JetBrains Mono", "SF Mono", Consolas, monospace`。字重不超过 500，不用斜体，不用阴影，标签用实色底。`letter-spacing: 0.01em`，数字用 `tabular-nums`。
+- 字号：正文 13.5px，次要文字 12.5px 和 11.5px，栏标题 12px 并加 `tracking-[0.2em]`，大标题和结论 17px。
+- 落地建议：把色板写成 `frontend/src/index.css` 里的 shadcn 主题变量（`--background: #f5f4ed`、`--primary: #1b365d` 等），并把正式字体从 Geist 换成上面的衬线栈。不要直接搬原型代码，要按真实事件重新定义界面状态。
+- 已知注意点：C 的字号偏小，远距离投影时可读性不如 A 和 B。13 号实现时可以给根字号留一个可调档位。
