@@ -1,0 +1,216 @@
+[
+  {
+    "request": {
+      "model": "deepseek-flash",
+      "messages": [
+        {
+          "role": "system",
+          "content": "你是一名业务助理，通过调用工具完成用户的请求。\n- 今天是 2026-10-21。\n- 数据与指标口径一律以工具返回为准，不要猜测或编造；不确定字段含义时，先查看表结构和口径说明。\n- 用户要表格或图表时，调用对应的导出工具交付，不要只在回答里描述。\n- 完成后用一两句中文告诉用户结果。"
+        },
+        {
+          "role": "user",
+          "content": "orders 表有 dept、order_date（YYYY-MM-DD）、amount、status 字段。不用查看表结构，直接用一条 query_sql 查出华东 2026-09 状态为已完成的 amount 合计，然后告诉我结果。"
+        }
+      ],
+      "thinking": {
+        "type": "disabled"
+      },
+      "stream": false,
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "query_sql",
+            "description": "在报表数据库（SQLite）上执行一条只读 SQL（SELECT / WITH），最多返回 200 行。",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "sql": {
+                  "type": "string",
+                  "description": "一条 SELECT 语句"
+                }
+              },
+              "required": [
+                "sql"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "response": {
+      "id": "282e73bc-dec7-4ebf-90b7-fb0d04ad5cc7",
+      "object": "chat.completion",
+      "created": 1792565863,
+      "model": "deepseek-flash",
+      "choices": [
+        {
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "index": 0,
+                "id": "call_00_NpuTwm3o9ZFSFScb6GvL0727",
+                "type": "function",
+                "function": {
+                  "name": "query_sql",
+                  "arguments": "{\"sql\": \"SELECT SUM(amount) AS total_amount FROM orders WHERE dept = '华东' AND order_date >= '2026-09-01' AND order_date <= '2026-09-30' AND status = '已完成'\"}"
+                }
+              }
+            ]
+          },
+          "logprobs": null,
+          "finish_reason": "tool_calls"
+        }
+      ],
+      "usage": {
+        "prompt_tokens": 429,
+        "completion_tokens": 84,
+        "total_tokens": 513,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 301
+      },
+      "system_fingerprint": "e72d3c7f663d3e1383b00b3884cb4501"
+    }
+  },
+  {
+    "request": {
+      "model": "deepseek-flash",
+      "messages": [
+        {
+          "role": "system",
+          "content": "你是一名业务助理，通过调用工具完成用户的请求。\n- 今天是 2026-10-21。\n- 数据与指标口径一律以工具返回为准，不要猜测或编造；不确定字段含义时，先查看表结构和口径说明。\n- 用户要表格或图表时，调用对应的导出工具交付，不要只在回答里描述。\n- 完成后用一两句中文告诉用户结果。"
+        },
+        {
+          "role": "user",
+          "content": "orders 表有 dept、order_date（YYYY-MM-DD）、amount、status 字段。不用查看表结构，直接用一条 query_sql 查出华东 2026-09 状态为已完成的 amount 合计，然后告诉我结果。"
+        },
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "call_00_NpuTwm3o9ZFSFScb6GvL0727",
+              "type": "function",
+              "function": {
+                "name": "query_sql",
+                "arguments": "{\"sql\": \"SELECT SUM(amount) AS total_amount FROM orders WHERE dept = '华东' AND order_date >= '2026-09-01' AND order_date <= '2026-09-30' AND status = '已完成'\"}"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "tool_call_id": "call_00_NpuTwm3o9ZFSFScb6GvL0727",
+          "content": "{\"columns\": [\"value\"], \"rows\": [[123456.78]], \"truncated\": false}"
+        }
+      ],
+      "thinking": {
+        "type": "disabled"
+      },
+      "stream": false,
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "query_sql",
+            "description": "在报表数据库（SQLite）上执行一条只读 SQL（SELECT / WITH），最多返回 200 行。",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "sql": {
+                  "type": "string",
+                  "description": "一条 SELECT 语句"
+                }
+              },
+              "required": [
+                "sql"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "response": {
+      "id": "cf44e3ef-799a-4f27-8a00-f6845ebb6e76",
+      "object": "chat.completion",
+      "created": 1792565864,
+      "model": "deepseek-flash",
+      "choices": [
+        {
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "华东地区 2026-09 状态为已完成的 amount 合计为 123,456.78。\n\n（说明：按你要求未先查表结构，直接用了 `dept='华东'`、`order_date` 在 2026-09-01 至 2026-09-30、`status='已完成'` 的条件。若 dept 字段实际存的是部门简写等不同写法，结果可能偏小，需要时我可再核验口径。）"
+          },
+          "logprobs": null,
+          "finish_reason": "stop"
+        }
+      ],
+      "usage": {
+        "prompt_tokens": 546,
+        "completion_tokens": 105,
+        "total_tokens": 651,
+        "prompt_tokens_details": {
+          "cached_tokens": 384
+        },
+        "prompt_cache_hit_tokens": 384,
+        "prompt_cache_miss_tokens": 162
+      },
+      "system_fingerprint": "e72d3c7f663d3e1383b00b3884cb4501"
+    }
+  },
+  {
+    "request": {
+      "model": "deepseek-v4-pro",
+      "messages": [
+        {
+          "role": "user",
+          "content": "17 × 23 等于多少？只回答数字。"
+        }
+      ],
+      "thinking": {
+        "type": "enabled"
+      },
+      "stream": false,
+      "reasoning_effort": "high"
+    },
+    "response": {
+      "id": "e46a4c82-08a6-4165-8688-d5fd021f5c74",
+      "object": "chat.completion",
+      "created": 1792565866,
+      "model": "deepseek-v4-pro",
+      "choices": [
+        {
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "391",
+            "reasoning_content": "We need answer user asks Chinese: \"17 × 23 等于多少？只回答数字。\" meaning 17*23 equals? Answer only number. Need compute 17*23 = 391. Need respond just number maybe \"391\". Ensure no extra."
+          },
+          "logprobs": null,
+          "finish_reason": "stop"
+        }
+      ],
+      "usage": {
+        "prompt_tokens": 95,
+        "completion_tokens": 55,
+        "total_tokens": 150,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 53
+        },
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 95
+      },
+      "system_fingerprint": "a307abda487cd1b463329ccb945ce396"
+    }
+  }
+]

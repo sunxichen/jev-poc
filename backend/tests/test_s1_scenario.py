@@ -1,0 +1,133 @@
+"""场景 seam（S1 数据报表）：参考解法、检查器、请求模板与参数采样器。"""
+
+from __future__ import annotations
+
+import random
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from habit_agent.scenarios import Outcome
+from habit_agent.scenarios.s1_report import METRICS, OUTPUT_FORMATS, Order, S1Scenario
+
+
+def _table(value: Any) -> Outcome:
+    return Outcome(
+        answer=None,
+        artifacts=[
+            {
+                "kind": "table",
+                "name": "report",
+                "columns": ["部门", "月份", "指标", "数值"],
+                "rows": [["华东", "2026-09", "x", value]],
+            }
+        ],
+    )
+
+
+@pytest.fixture
+def tiny_s1(tmp_path: Path) -> S1Scenario:
+    """手写的小数据集，期望值可以手算。"""
+    orders = [
+        Order(1, "2026-09-03", "华东", 11, 100.00, "已完成"),
+        Order(2, "2026-09-18", "华东", 12, 250.50, "已完成"),
+        Order(3, "2026-09-20", "华东", 13, 80.00, "已退款"),
+        Order(4, "2026-08-30", "华东", 11, 999.00, "已完成"),
+        Order(5, "2026-09-05", "华南", 14, 500.00, "已完成"),
+    ]
+    return S1Scenario.create(tmp_path / "s1", orders=orders)
+
+
+@pytest.mark.parametrize("metric", METRICS)
+@pytest.mark.parametrize("output_format", OUTPUT_FORMATS)
+def test_checker_passes_reference_solution(s1: S1Scenario, metric: str, output_format: str) -> None:
+    params = {"dept": "华南", "month": "2026-07", "metric": metric, "output_format": output_format}
+
+    result = s1.check(params, s1.reference_solution(params))
+
+    assert result.passed, result.reasons
+    assert result.verdict == "pass"
+
+
+def test_checker_fails_tampered_value_with_reason(s1: S1Scenario) -> None:
+    params = {"dept": "华东", "month": "2026-09", "metric": "销售额", "output_format": "表格"}
+    outcome = s1.reference_solution(params)
+    tampered = outcome.artifacts[0]["rows"][0]
+    tampered[-1] = round(float(tampered[-1]) * 1.1, 2)
+
+    result = s1.check(params, outcome)
+
+    assert not result.passed
+    assert result.verdict == "fail"
+    assert any("数值" in reason for reason in result.reasons)
+
+
+def test_checker_fails_when_requested_format_is_missing(s1: S1Scenario) -> None:
+    table_params = {"dept": "华北", "month": "2026-05", "metric": "订单数", "output_format": "表格"}
+    chart_params = {**table_params, "output_format": "图表"}
+
+    result = s1.check(table_params, s1.reference_solution(chart_params))
+
+    assert not result.passed
+    assert any("表格" in reason for reason in result.reasons)
+
+
+def test_checker_fails_when_nothing_was_exported(s1: S1Scenario) -> None:
+    params = {"dept": "华北", "month": "2026-05", "metric": "订单数", "output_format": "图表"}
+
+    result = s1.check(params, Outcome(answer="华北 5 月订单数是 100", artifacts=[]))
+
+    assert not result.passed
+    assert result.reasons
+
+
+@pytest.mark.parametrize(
+    ("metric", "right", "wrong"),
+    [
+        ("销售额", 350.50, 430.50),  # 已退款订单不计入
+        ("订单数", 2, 3),
+        ("客单价", 175.25, 143.50),  # 销售额 / 已完成订单数
+    ],
+)
+def test_reference_follows_metric_definitions(
+    tiny_s1: S1Scenario, metric: str, right: float, wrong: float
+) -> None:
+    params = {"dept": "华东", "month": "2026-09", "metric": metric, "output_format": "表格"}
+
+    assert tiny_s1.check(params, _table(right)).passed
+    assert not tiny_s1.check(params, _table(wrong)).passed
+
+
+def test_checker_accepts_formatted_numbers(tiny_s1: S1Scenario) -> None:
+    params = {"dept": "华东", "month": "2026-09", "metric": "销售额", "output_format": "表格"}
+
+    assert tiny_s1.check(params, _table("350.50 元")).passed
+    assert tiny_s1.check(params, _table("350.5")).passed
+
+
+def test_sampler_and_templates_are_reproducible_and_valid(s1: S1Scenario) -> None:
+    def sample(seed: int) -> tuple[dict[str, str], str]:
+        rng = random.Random(seed)
+        params = s1.sample_params(rng)
+        return params, s1.render_request(params, rng)
+
+    assert sample(7) == sample(7)
+    for seed in range(30):
+        params, text = sample(seed)
+        assert params["dept"] in s1.departments
+        assert params["metric"] in METRICS
+        assert params["output_format"] in OUTPUT_FORMATS
+        assert params["month"] in s1.months_with_data()
+        assert params["dept"] in text
+        assert params["metric"] in text
+        assert f"{int(params['month'][-2:])}月" in text
+
+
+def test_query_tool_is_read_only(s1: S1Scenario) -> None:
+    query = next(tool for tool in s1.tools() if tool.name == "query_sql")
+
+    with pytest.raises(Exception, match="只读"):
+        query.func(sql="DELETE FROM orders")
+    rows = query.func(sql="SELECT COUNT(*) AS n FROM orders")
+    assert rows["rows"][0][0] > 0

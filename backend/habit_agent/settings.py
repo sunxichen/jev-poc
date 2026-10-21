@@ -1,26 +1,52 @@
-"""运行配置：密钥、外部服务地址、心跳间隔。
+"""运行配置：密钥、外部服务地址、模型、慢通道参数、心跳间隔。
 
-密钥只从环境变量或仓库根目录的 `.env` 读取（`.env` 不入库）。
+密钥只从环境变量或仓库根目录的 `.env` 读取（`.env` 不入库）。嵌套字段可用
+`__` 分隔的环境变量覆盖，例如 `AGENT__MODELS__AGENT__NAME=deepseek-v4-pro`。
+
+模型名按 DeepSeek 官方文档（api-docs.deepseek.com，2026-10）确认：OpenAI 兼容接口当前
+提供 `deepseek-flash`（DeepSeek-V4.1-Flash）与 `deepseek-v4-pro`（DeepSeek-V4-Pro），
+两者都支持思考 / 非思考模式，用 `thinking.type` 切换。
 """
 
 from pathlib import Path
 
+from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from habit_agent.llm.base import ModelConfig
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+class ModelsConfig(BaseModel):
+    agent: ModelConfig = ModelConfig(name="deepseek-flash", thinking=False)
+    """慢通道：对话模型（关闭思考）。"""
+    param_filler: ModelConfig = ModelConfig(name="deepseek-flash", thinking=False)
+    """参数填充：便宜、快的对话模型（关闭思考）。"""
+    forge: ModelConfig = ModelConfig(name="deepseek-v4-pro", thinking=True, reasoning_effort="high")
+    """技能工坊：思考模型。"""
+
+
+class AgentConfig(BaseModel):
+    models: ModelsConfig = ModelsConfig()
+    slow_path_max_steps: int = 20
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=REPO_ROOT / ".env",
         env_file_encoding="utf-8",
+        env_nested_delimiter="__",
         extra="ignore",
     )
 
-    # 外部服务（ticket 01 只读取，不调用）
     typesafe_api_key: str = ""
     deepseek_api_key: str = ""
-    deepseek_base_url: str = ""
+    deepseek_base_url: str = "https://api.deepseek.com"
+    deepseek_timeout_seconds: float = 120.0
+
+    agent: AgentConfig = AgentConfig()
+    runtime_dir: Path = REPO_ROOT / "runtime"
 
     # 演示服务
     heartbeat_interval_seconds: float = 1.0
