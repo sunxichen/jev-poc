@@ -1,6 +1,6 @@
 # 02 S1 场景与慢通道冷启动
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: 01
 
@@ -25,3 +25,20 @@ Parent: `.scratch/habit-agent/PRD.md`
 - 01 工程骨架（`01-scaffold.md`）
 
 ## Comments
+
+### 2026-10-21 Orchestrator 验收
+
+- 实现者：worker w02（claude-opus-5-5）。
+- `make check` 由 Orchestrator 复跑通过：ruff、pyright 0 错误、pytest 33 passed / 3 deselected（live）、vitest、`pnpm build`。
+- worker 已用真实 key 完成手动验证：`pytest -m live` 3 passed；CLI 跑通"统计华东区9月的销售额，做成表格"，走慢通道 6 轮，检查 pass，约 15k 输入 token（其中 11k 命中缓存）、0.9k 输出、8 秒。
+- 已扫描提交内容，录制的契约响应里没有密钥。
+- 模型配置：agent 和 param_filler 用 `deepseek-flash`（非思考模式），forge 用 `deepseek-v4-pro`（思考模式，effort 为 high）。来源是 2026-10-20 的 DeepSeek 官方文档，并用 `/models` 接口核对过。
+- 主要约定（后续 ticket 沿用）：
+  - 检查器的输入是 `Outcome{answer, artifacts}`，产物由 `ToolHost` 收集。
+  - `Request` 增加了可选的 `scenario` 和 `truth` 字段。
+  - 测试夹具在 `tests/support/`，包括 `ScriptedLLM`、`s1_cold_start_script` 和 `build_harness`。
+  - 事件类型集中写在 `events.EventType` 里。
+- 已知偏离：
+  - S1 检查器比较宽松，只要导出的表格或图表里有一个数值与期望一致就判 pass。如果评测出现误判，再收紧。
+  - `write_excel` 实际写出的是 CSV 文件。
+  - DeepSeek 适配器还没有重试逻辑。
