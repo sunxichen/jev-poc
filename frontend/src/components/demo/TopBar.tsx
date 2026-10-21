@@ -1,0 +1,98 @@
+import { useEffect, useState, type FormEvent } from "react"
+
+import type { SubmitResult } from "@/lib/api"
+import type { BusyView } from "@/lib/demo-state"
+import { cn } from "@/lib/utils"
+
+const SCALES = [1, 1.15, 1.3]
+const SCALE_KEY = "habit-agent.ui-scale"
+
+function useUiScale(): [number, () => void] {
+  const [scale, setScale] = useState(() => {
+    const saved = Number(globalThis.localStorage?.getItem(SCALE_KEY))
+    return SCALES.includes(saved) ? saved : 1
+  })
+  useEffect(() => {
+    document.documentElement.style.setProperty("--ui-scale", String(scale))
+    globalThis.localStorage?.setItem(SCALE_KEY, String(scale))
+  }, [scale])
+  const next = () => setScale(SCALES[(SCALES.indexOf(scale) + 1) % SCALES.length])
+  return [scale, next]
+}
+
+function sendLabel(busy: BusyView): string {
+  if (busy.activity === "forge") return "正在学习……"
+  if (busy.busy) return "处理中……"
+  return "发送"
+}
+
+export function TopBar({
+  busy,
+  connected,
+  onSubmit,
+}: {
+  busy: BusyView
+  connected: boolean
+  onSubmit: (text: string) => Promise<SubmitResult>
+}) {
+  const [text, setText] = useState("统计华南区8月的销售额，做成表格")
+  const [message, setMessage] = useState<string | null>(null)
+  const [sending, setSending] = useState(false)
+  const [scale, nextScale] = useUiScale()
+  const disabled = busy.busy || sending || !connected || !text.trim()
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (disabled) return
+    setSending(true)
+    const result = await onSubmit(text.trim())
+    setSending(false)
+    setMessage(result.ok ? null : result.message)
+  }
+
+  return (
+    <header className="flex items-center gap-4 border-b border-line px-5 py-3">
+      <div className="w-[13.5rem] shrink-0 text-title text-ink">HabitAgent</div>
+      <form className="flex min-w-0 flex-1 items-center gap-3" onSubmit={submit}>
+        <label className="flex min-w-0 flex-1 items-center rounded-md border border-line-soft bg-ivory px-3 py-2">
+          <input
+            className="min-w-0 flex-1 bg-transparent text-body text-ink outline-none placeholder:text-silver"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="输入一条请求，例如：统计华东区9月的销售额，做成表格"
+            aria-label="请求"
+          />
+          <span className="ml-3 shrink-0 text-tiny text-stone">
+            {message ?? (connected ? "自由提问" : "未连接后端")}
+          </span>
+        </label>
+        <button
+          type="submit"
+          disabled={disabled}
+          className={cn(
+            "shrink-0 rounded-full bg-brand px-5 py-2 text-body text-ivory transition-opacity",
+            disabled && "cursor-not-allowed opacity-60",
+          )}
+        >
+          {sending ? "提交中……" : sendLabel(busy)}
+        </button>
+      </form>
+      <div className="flex shrink-0 items-center gap-4 text-small text-warm">
+        <span title="开关在后续版本开放" className="cursor-not-allowed">
+          快通道 <span className="text-brand">●</span>
+        </span>
+        <span title="开关在后续版本开放" className="cursor-not-allowed">
+          入口裁剪 <span className="text-silver">○</span>
+        </span>
+        <button
+          type="button"
+          onClick={nextScale}
+          className="rounded-sm bg-sand px-1.5 py-px text-tiny text-olive"
+          title="调整字号（投影时放大）"
+        >
+          字号 {Math.round(scale * 100)}%
+        </button>
+      </div>
+    </header>
+  )
+}

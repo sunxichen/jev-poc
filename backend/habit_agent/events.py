@@ -31,6 +31,7 @@ EventType = Literal[
     "effects_staged",
     "effects_committed",
     "effects_discarded",
+    "busy_changed",
 ]
 
 

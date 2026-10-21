@@ -1,0 +1,383 @@
+/**
+ * 界面状态 → 屏幕内容的纯函数：两条通道按阶段对齐、每条通道的耗时与 token、
+ * 对照的慢通道记录、结论条文案、本次计量。全部只依赖 `DemoState`，便于 vitest 覆盖。
+ */
+
+import type {
+  ClarificationView,
+  DecisionView,
+  DemoState,
+  EffectsView,
+  ParamView,
+  RequestView,
+  ScriptView,
+  SlowRound,
+  StageId,
+} from "@/lib/demo-state"
+import type { CostData, FallbackData, ForgeFinishedData } from "@/lib/events.generated"
+
+export const STAGES: { id: StageId; label: string }[] = [
+  { id: "understand", label: "理解请求" },
+  { id: "explore", label: "摸清数据" },
+  { id: "fetch", label: "取数" },
+  { id: "produce", label: "产出结果" },
+  { id: "verify", label: "核对" },
+]
+
+export const FALLBACK_LABELS: Record<FallbackData["reason"], string> = {
+  no_match: "没有合适的技能",
+  low_confidence: "把握不够",
+  precondition_failed: "前提不满足",
+  param_missing: "缺少必要信息",
+  param_invalid: "参数不合规",
+  exec_error: "技能脚本出错",
+  verify_failed: "结果没通过核对",
+}
+
+const FORGE_STAGE_LABELS: Record<string, string> = {
+  decide: "判断要不要学",
+  generate: "写技能",
+  validate: "检查草稿",
+  ast_check: "安全检查",
+  replay: "重放验证",
+  regression: "回归验证",
+}
+
+const FORGE_OUTCOMES: Record<ForgeFinishedData["outcome"], string> = {
+  admitted: "",
+  upgraded: "",
+  rejected: "没有通过回归验证，保持原版本不变（棘轮）。",
+  not_worth: "判断这次不值得学，只做了记录。",
+  discarded: "已有技能能覆盖，这次不再新学。",
+}
+
+// ---------------------------------------------------------------- 数字
+
+export function formatSeconds(ms: number): string {
+  return `${(ms / 1000).toFixed(1)} 秒`
+}
+
+export function formatTokens(tokens: number): string {
+  return tokens.toLocaleString("en-US")
+}
+
+export function formatPercent(ratio: number): string {
+  return `${Math.round(ratio * 100)}%`
+}
+
+export function formatSpeedup(ratio: number): string {
+  return ratio >= 10 ? `${Math.round(ratio)}` : ratio.toFixed(1)
+}
+
+/** 本次 token：大模型输入 + 输出，加上 Jev 的输入（DESIGN 16 单列 Jev，界面合计展示）。 */
+export function totalTokens(cost: CostData): number {
+  return cost.llm_tokens.input_tokens + cost.llm_tokens.output_tokens + cost.jev_input_tokens
+}
+
+// ---------------------------------------------------------------- 通道合计
+
+export type LaneTotals = { ms: number; tokens: number | null }
+
+export function slowTotals(rounds: SlowRound[]): LaneTotals {
+  let ms = 0
+  let tokens = 0
+  for (const round of rounds) {
+    ms += round.latencyMs + round.calls.reduce((sum, call) => sum + (call.latencyMs ?? 0), 0)
+    tokens += round.inputTokens + round.outputTokens
+  }
+  return { ms, tokens }
+}
+
+export function fastTotals(request: RequestView): LaneTotals | null {
+  if (!request.fast) return null
+  const cost = request.cost
+  if (cost && request.path === "fast_hit") return { ms: cost.total_ms, tokens: totalTokens(cost) }
+  if (cost && request.path === "fast_fallback") {
+    const slow = slowTotals(request.slow)
+    return {
+      ms: Math.max(0, cost.total_ms - slow.ms),
+      tokens: Math.max(0, totalTokens(cost) - (slow.tokens ?? 0)),
+    }
+  }
+  return { ms: request.fast.jevMs + (request.fast.script?.latencyMs ?? 0), tokens: null }
+}
+
+// ---------------------------------------------------------------- 对照
+
+export type Reference = { request: RequestView; number: number; own: boolean }
+
+/**
+ * 慢通道一栏展示谁的步骤：这条请求自己走了慢通道就展示自己；凭经验直接办时，展示
+ * 归纳出这个技能的那次从头想一遍（找不到就用最近一次），作为对照。
+ */
+export function slowReference(state: DemoState, request: RequestView): Reference | null {
+  const index = state.requests.indexOf(request)
+  if (request.slow.length > 0 || request.phase === "slow") {
+    return { request, number: index + 1, own: true }
+  }
+  if (!request.fast) return null
+  const skill = request.fast.script?.skill ?? request.fast.match?.picked ?? null
+  const earlier = state.requests.slice(0, Math.max(index, 0))
+  const withSlow = (r: RequestView) => r.slow.length > 0 && r.phase === "done"
+  const source = findLast(earlier, (r) => withSlow(r) && r.forge?.skill?.name === skill)
+  const latest = source ?? findLast(earlier, withSlow)
+  return latest ? { request: latest, number: state.requests.indexOf(latest) + 1, own: false } : null
+}
+
+function findLast<T>(items: T[], predicate: (item: T) => boolean): T | undefined {
+  for (let i = items.length - 1; i >= 0; i -= 1) if (predicate(items[i])) return items[i]
+  return undefined
+}
+
+// ---------------------------------------------------------------- 阶段对齐
+
+export type FastItem =
+  | { kind: "no_skill" }
+  | { kind: "match"; decision: DecisionView }
+  | { kind: "precondition"; decision: DecisionView }
+  | { kind: "known_schema" }
+  /** settled：这次反问已经有了结局（没拿到回答时界面不再显示"等待回答"）。 */
+  | { kind: "clarification"; clarification: ClarificationView; settled: boolean }
+  | { kind: "params"; params: ParamView[] }
+  | { kind: "script"; script: ScriptView }
+  | { kind: "summary"; text: string }
+  | { kind: "effects"; effects: EffectsView }
+  | { kind: "verify"; decision: DecisionView }
+  | { kind: "fallback"; reason: FallbackData["reason"]; detail: string }
+
+export type StageRow = {
+  stage: StageId
+  label: string
+  fast: FastItem[]
+  slow: SlowRound[]
+  fastSteps: number
+  slowSteps: number
+}
+
+const FALLBACK_STAGE: Record<FallbackData["reason"], StageId> = {
+  no_match: "understand",
+  low_confidence: "understand",
+  precondition_failed: "understand",
+  param_missing: "fetch",
+  param_invalid: "fetch",
+  exec_error: "fetch",
+  verify_failed: "verify",
+}
+
+export const NO_MATCH = "none-of-the-above"
+
+/** 选中技能的前置条件（D2 对所有技能一起问，界面只看选中的那个）。 */
+export function visiblePreconditions(request: RequestView): DecisionView[] {
+  const picked = request.fast?.match?.picked
+  if (!request.fast || !picked || picked === NO_MATCH) return []
+  return request.fast.preconditions.filter((d) => d.questionId.startsWith(`D2.${picked}.`))
+}
+
+export function stageRows(request: RequestView, reference: Reference | null): StageRow[] {
+  const items: Record<StageId, FastItem[]> = {
+    understand: [],
+    explore: [],
+    fetch: [],
+    produce: [],
+    verify: [],
+  }
+  const fast = request.fast
+  if (!fast) {
+    if (request.phase !== "started") items.understand.push({ kind: "no_skill" })
+  } else {
+    if (fast.match) items.understand.push({ kind: "match", decision: fast.match })
+    for (const decision of visiblePreconditions(request)) {
+      items.understand.push({ kind: "precondition", decision })
+    }
+    if (fast.script) items.explore.push({ kind: "known_schema" })
+    const settled = request.phase === "done" || fast.fallback !== null
+    for (const clarification of request.clarifications) {
+      if (clarification.source === "fast_path") {
+        items.fetch.push({ kind: "clarification", clarification, settled })
+      }
+    }
+    if (fast.params.length > 0) items.fetch.push({ kind: "params", params: fast.params })
+    if (fast.script) items.fetch.push({ kind: "script", script: fast.script })
+    if (fast.script?.status === "ok" && fast.script.summary) {
+      items.produce.push({ kind: "summary", text: fast.script.summary })
+    }
+    if (fast.effects) items.produce.push({ kind: "effects", effects: fast.effects })
+    if (fast.verify) items.verify.push({ kind: "verify", decision: fast.verify })
+    if (fast.fallback) {
+      items[FALLBACK_STAGE[fast.fallback.reason]].push({ kind: "fallback", ...fast.fallback })
+    }
+  }
+  const rounds = reference?.request.slow ?? []
+  return STAGES.map(({ id, label }) => {
+    const slow = rounds.filter((round) => round.stage === id)
+    const fastItems = items[id]
+    const fastSteps = fastItems.some((i) => i.kind !== "no_skill" && i.kind !== "fallback") ? 1 : 0
+    return { stage: id, label, fast: fastItems, slow, fastSteps, slowSteps: slow.length }
+  })
+}
+
+/** 慢通道某次 ask_user 调用对应的反问（按问题原文对上）。 */
+export function slowClarification(request: RequestView, question: unknown): ClarificationView | null {
+  return request.clarifications.find((c) => c.source === "slow_path" && c.question === question) ?? null
+}
+
+// ---------------------------------------------------------------- 计量与结论
+
+export type Savings = {
+  fast: { ms: number; tokens: number }
+  slow: { ms: number; tokens: number }
+  tokenSaved: number
+  timeSaved: number
+  speedup: number
+}
+
+export function savings(request: RequestView, reference: Reference | null): Savings | null {
+  if (request.path !== "fast_hit" || !reference || reference.own || !request.cost) return null
+  const slow = slowTotals(reference.request.slow)
+  const fast = { ms: request.cost.total_ms, tokens: totalTokens(request.cost) }
+  const slowTokens = slow.tokens ?? 0
+  if (slowTokens <= 0 || slow.ms <= 0 || fast.ms <= 0) return null
+  return {
+    fast,
+    slow: { ms: slow.ms, tokens: slowTokens },
+    tokenSaved: 1 - fast.tokens / slowTokens,
+    timeSaved: 1 - fast.ms / slow.ms,
+    speedup: slow.ms / fast.ms,
+  }
+}
+
+export type MeterCard = { label: string; value: string; sub: string }
+
+export function meterCards(request: RequestView): MeterCard[] | null {
+  const cost = request.cost
+  if (!cost) return null
+  const llmTokens = cost.llm_tokens.input_tokens + cost.llm_tokens.output_tokens
+  const llmUse =
+    cost.llm_calls === 0
+      ? "没用到"
+      : request.path === "fast_hit"
+        ? "补参数"
+        : `从头想 ${request.slow.length} 轮`
+  return [
+    {
+      label: "token",
+      value: formatTokens(totalTokens(cost)),
+      sub: `大模型 ${formatTokens(llmTokens)} · Jev ${formatTokens(cost.jev_input_tokens)}`,
+    },
+    {
+      label: "耗时",
+      value: `${(cost.total_ms / 1000).toFixed(1)}s`,
+      sub: `Jev ${(cost.jev_ms / 1000).toFixed(1)}s · 工具 ${(cost.tool_ms / 1000).toFixed(1)}s`,
+    },
+    { label: "大模型", value: `${cost.llm_calls} 次`, sub: llmUse },
+    {
+      label: "Jev",
+      value: `${cost.jev_calls} 次`,
+      sub: cost.jev_calls > 0 ? "认出 / 填参 / 核对" : "没用到",
+    },
+  ]
+}
+
+export type Conclusion = { headline: string; detail: string; tone: "idle" | "running" | "result" }
+
+export function currentRequest(state: DemoState): RequestView | null {
+  return state.requests.at(-1) ?? null
+}
+
+export function conclusion(state: DemoState): Conclusion {
+  const request = currentRequest(state)
+  if (!request) {
+    return {
+      tone: "idle",
+      headline: "发一条请求，看看两条通道怎么走",
+      detail: "第一次遇到的任务会从头想一遍；做对了，系统就学会它，下次凭经验直接办。",
+    }
+  }
+  if (request.error) {
+    return { tone: "result", headline: "这次处理出错了", detail: request.error }
+  }
+  if (request.phase !== "done") {
+    const headline =
+      request.phase === "slow"
+        ? "正在从头想一遍……"
+        : request.phase === "fast"
+          ? "正在凭经验判断……"
+          : "收到请求……"
+    const pending = request.clarifications.find((c) => c.answer === null)
+    if (pending) return { tone: "running", headline: "等待回答反问……", detail: pending.question }
+    const detail = request.fast?.fallback
+      ? `经验不适用：${FALLBACK_LABELS[request.fast.fallback.reason]}，改为从头想一遍。`
+      : request.text
+    return { tone: "running", headline, detail }
+  }
+
+  const reference = slowReference(state, request)
+  const asked = clarificationSentence(request)
+  const learning = asked + forgeSentence(request)
+  if (request.path === "fast_hit") {
+    const saved = savings(request, reference)
+    const totals = fastTotals(request)
+    const own = totals
+      ? `凭经验直接办用了 ${formatSeconds(totals.ms)}、${formatTokens(totals.tokens ?? 0)} token`
+      : "凭经验直接办完成"
+    const done = asked + effectsSentence(request)
+    if (!saved) return { tone: "result", headline: "凭经验直接办完成", detail: `${own}。${done}` }
+    const parts = [] as string[]
+    if (saved.tokenSaved > 0) parts.push(`省了 ${formatPercent(saved.tokenSaved)} 的 token`)
+    if (saved.speedup >= 1.1) parts.push(`快了 ${formatSpeedup(saved.speedup)} 倍`)
+    return {
+      tone: "result",
+      headline: parts.length > 0 ? `这次${parts.join("，")}` : "凭经验直接办完成",
+      detail:
+        `${own}；同类请求上次从头想一遍用了 ` +
+        `${formatSeconds(saved.slow.ms)}、${formatTokens(saved.slow.tokens)} token。${done}`,
+    }
+  }
+  const slow = slowTotals(request.slow)
+  const effort = `从头想了 ${request.slow.length} 轮，用了 ${formatSeconds(slow.ms)}、${formatTokens(slow.tokens ?? 0)} token。`
+  if (request.path === "fast_fallback" && request.fallbackReason) {
+    return {
+      tone: "result",
+      headline: `经验不适用（${FALLBACK_LABELS[request.fallbackReason]}），改为从头想一遍`,
+      detail: `${effort}${learning}`,
+    }
+  }
+  return { tone: "result", headline: "第一次遇到，从头想了一遍", detail: `${effort}${learning}` }
+}
+
+/** 命中时按暂存清单真正执行了几项操作。 */
+export function effectsSentence(request: RequestView): string {
+  const effects = request.fast?.effects
+  if (!effects || effects.status !== "committed") return ""
+  const failed = effects.ok === false ? "，其中有执行失败的" : ""
+  return `D4 核对通过后执行了 ${effects.items.length} 项操作${failed}。`
+}
+
+/** 途中反问了几次（拿到回答的才算，与计量一致）。 */
+export function clarificationSentence(request: RequestView): string {
+  const answered = request.clarifications.filter((c) => c.answer !== null)
+  if (answered.length === 0) return ""
+  const superfluous = answered.filter((c) => c.superfluous).length
+  return `途中反问了 ${answered.length} 次${superfluous > 0 ? `（其中 ${superfluous} 次多余）` : ""}。`
+}
+
+export function forgeSentence(request: RequestView): string {
+  const forge = request.forge
+  if (!forge) return ""
+  if (forge.status === "running") {
+    const stage = forge.stage ? FORGE_STAGE_LABELS[forge.stage] ?? forge.stage : "准备"
+    const attempt = forge.attempt > 0 ? `（第 ${forge.attempt} 次）` : ""
+    return `正在学习：${stage}${attempt}……`
+  }
+  if (forge.outcome === "admitted" && forge.skill) {
+    return `已学会新技能 ${forge.skill.name} v${forge.skill.version}，下次同类请求凭经验直接办。`
+  }
+  if (forge.outcome === "upgraded" && forge.skill) {
+    const op = forge.operation === "merge" ? "合并" : "修复"
+    return `已${op}技能 ${forge.skill.name}，升级到 v${forge.skill.version}。`
+  }
+  if (forge.outcome === "rejected" && forge.operation && forge.operation !== "distill") {
+    return FORGE_OUTCOMES.rejected
+  }
+  return forge.outcome ? FORGE_OUTCOMES[forge.outcome] : ""
+}

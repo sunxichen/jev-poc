@@ -6,7 +6,7 @@ BACKEND_HOST := 127.0.0.1
 BACKEND_PORT := 8000
 FRONTEND_PORT := 5173
 
-.PHONY: install check lint typecheck test test-backend test-frontend build-frontend dev
+.PHONY: install check lint typecheck test test-backend test-frontend build-frontend dev gen-events
 
 ## 安装两端依赖
 install:
@@ -33,6 +33,10 @@ test-frontend:
 
 build-frontend:
 	cd $(FRONTEND_DIR) && pnpm build
+
+## 由后端事件定义生成前端 TypeScript 类型（pytest 会检查生成结果是否过期）
+gen-events:
+	cd $(BACKEND_DIR) && uv run python -c "from habit_agent.event_schema import main; main()"
 
 ## 同时启动 FastAPI 与 Vite（Vite 把 /api 代理到后端）
 dev:
