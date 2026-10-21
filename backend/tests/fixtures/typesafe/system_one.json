@@ -1,0 +1,80 @@
+[
+  {
+    "request": {
+      "state": {
+        "request": "统计华东区9月的销售额，做成表格",
+        "tool_sequence": [
+          "list_tables()",
+          "describe_table(table)",
+          "query_sql(sql)",
+          "query_sql(sql)",
+          "write_excel(filename, columns, rows)"
+        ]
+      },
+      "model": "jev-1.14.0",
+      "questions": {
+        "q0": {
+          "type": "noul",
+          "instructions": "Does this task belong to a type that will come up again and again, where the steps stay the same and only the parameters change from one request to the next?"
+        },
+        "q1": {
+          "type": "choice",
+          "instructions": "The request in the state was just completed successfully with the listed tool calls. How should the skill library handle this run?",
+          "criteria": {
+            "new": "Create a new skill: none of the existing skills covers this kind of request with these steps.",
+            "merge:monthly_dept_metric_report": "Merge into the existing skill monthly_dept_metric_report, which is for: The user asks for one business metric of a single department in a single month, delivered as a table or a chart.",
+            "discard": "Discard: an existing skill already handles exactly this kind of request, or this run should not become a skill."
+          }
+        },
+        "q2": {
+          "type": "score",
+          "instructions": "How much work does this request take?",
+          "criteria": [
+            "A single lookup",
+            "A few steps",
+            "Many steps with judgement"
+          ]
+        }
+      }
+    },
+    "status": 200,
+    "response": {
+      "model": "jev-1.14.0",
+      "answers": {
+        "q0": {
+          "type": "noul",
+          "noul": 0.87
+        },
+        "q1": {
+          "type": "choice",
+          "choice": "merge:monthly_dept_metric_report",
+          "confidence": 0.48,
+          "probabilities": {
+            "new": 0.12,
+            "merge:monthly_dept_metric_report": 0.65,
+            "discard": 0.23
+          }
+        },
+        "q2": {
+          "type": "score",
+          "score": 1.21,
+          "confidence": 0.69,
+          "legend": {
+            "0": "A single lookup",
+            "1": "A few steps",
+            "2": "Many steps with judgement"
+          },
+          "probabilities": {
+            "0": 0.0,
+            "1": 0.79,
+            "2": 0.21
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 574,
+        "output_tokens": 85
+      }
+    }
+  }
+]

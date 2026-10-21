@@ -7,6 +7,8 @@ dependencies = [
     "fastapi>=0.115",
     "httpx>=0.27",
     "pydantic-settings>=2.6",
+    "pyyaml>=6",
+    "typesafe-sdk>=0.7.5,<0.8",
     "uvicorn[standard]>=0.32",
 ]
 

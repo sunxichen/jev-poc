@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     )
 
     typesafe_api_key: str = ""
+    typesafe_model: str = "jev-1.14.0"
+    """固定模型版本，不用 jev-latest 等会移动的别名（ADR-0002）。"""
+    typesafe_base_url: str = "https://api.typesafe.ai"
+    typesafe_timeout_seconds: float = 10.0
+    decisions_file: Path | None = None
+    """决策点配置文件；为空时用内置的 habit_agent/decision/decisions.yaml。"""
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_timeout_seconds: float = 120.0

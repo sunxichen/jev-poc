@@ -1,5 +1,5 @@
-"""技能工坊：归纳（本 ticket）；D5/D6（04）、修复与合并（08）后续加入。"""
+"""技能工坊：D5/D6 判定与归纳；修复与合并由 08 加入。"""
 
-from habit_agent.forge.forge import ForgeAttempt, ForgeReport, SkillForge
+from habit_agent.forge.forge import ForgeAttempt, ForgeOutcome, ForgeReport, SkillForge
 
-__all__ = ["ForgeAttempt", "ForgeReport", "SkillForge"]
+__all__ = ["ForgeAttempt", "ForgeOutcome", "ForgeReport", "SkillForge"]

@@ -1,24 +1,32 @@
-"""把 HabitAgent 和它的真实依赖组装起来，只在大模型和时间这两个边界用替身。"""
+"""把 HabitAgent 和它的真实依赖组装起来，只在大模型、决策后端和时间这三个边界用替身。"""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 from habit_agent.agent import HabitAgent
+from habit_agent.decision import DecisionClient, DecisionPoints, Ledger
 from habit_agent.events import Event, EventBus
 from habit_agent.library import SkillLibrary
 from habit_agent.scenarios import ScenarioSet
 from habit_agent.scenarios.s1_report import S1Scenario
 from habit_agent.settings import AgentConfig
 from habit_agent.trace import TraceStore
+from tests.support.fake_decisions import DecisionStep, ScriptedDecisions
 from tests.support.fake_llm import FakeClock, ScriptedLLM, Step
+
+FIXED_NOW = datetime(2026, 10, 21, 9, 30, tzinfo=UTC)
 
 
 @dataclass
 class AgentHarness:
     agent: HabitAgent
     llm: ScriptedLLM
+    decisions: ScriptedDecisions
+    ledger: Ledger
     s1: S1Scenario
     library: SkillLibrary
     traces: TraceStore
@@ -35,9 +43,19 @@ def build_harness(
     *,
     config: AgentConfig | None = None,
     library: SkillLibrary | None = None,
+    decisions: Sequence[DecisionStep] | ScriptedDecisions | None = None,
+    points: DecisionPoints | None = None,
 ) -> AgentHarness:
+    """`decisions` 给一串决策步骤时，脚本用完后按宽松默认回答（D5 值得、D6 新建）；
+    要求脚本必须恰好用完时，传入自己构造的 `ScriptedDecisions`。"""
     clock = FakeClock()
     llm = ScriptedLLM(script, clock=clock)
+    if isinstance(decisions, ScriptedDecisions):
+        backend = decisions
+        backend.clock = backend.clock or clock
+    else:
+        backend = ScriptedDecisions.permissive(decisions or (), clock=clock)
+    ledger = Ledger(root / "ledger.sqlite")
     s1 = S1Scenario.create(root / "scenarios" / "s1")
     library = library or SkillLibrary(root / "skills")
     traces = TraceStore(root / "traces")
@@ -48,9 +66,25 @@ def build_harness(
         library=library,
         traces=traces,
         events=bus,
+        decisions=DecisionClient(
+            backend,
+            points=points or DecisionPoints.load(),
+            ledger=ledger,
+            clock=clock,
+            now=lambda: FIXED_NOW,
+        ),
         config=config or AgentConfig(),
         clock=clock,
     )
-    harness = AgentHarness(agent=agent, llm=llm, s1=s1, library=library, traces=traces, clock=clock)
+    harness = AgentHarness(
+        agent=agent,
+        llm=llm,
+        decisions=backend,
+        ledger=ledger,
+        s1=s1,
+        library=library,
+        traces=traces,
+        clock=clock,
+    )
     bus.subscribe(harness.events.append)
     return harness

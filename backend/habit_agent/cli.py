@@ -17,6 +17,14 @@ from pathlib import Path
 from typing import Any
 
 from habit_agent.agent import HabitAgent, Request, RequestResult
+from habit_agent.decision import (
+    DecisionClient,
+    DecisionError,
+    DecisionPoints,
+    Ledger,
+    RecordReplayBackend,
+)
+from habit_agent.decision.typesafe import TypeSafeBackend
 from habit_agent.events import Event, EventBus
 from habit_agent.library import SkillLibrary
 from habit_agent.llm import LLMError
@@ -56,9 +64,15 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         llm = DeepSeekClient.from_settings(settings)
-    except LLMError as exc:
+        jev = TypeSafeBackend.from_settings(settings)
+    except (LLMError, DecisionError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
+    decisions = DecisionClient(
+        RecordReplayBackend(jev, workdir / "recordings" / "jev"),
+        points=DecisionPoints.load(settings.decisions_file),
+        ledger=Ledger(workdir / "ledger.sqlite"),
+    )
 
     events = EventBus()
     if not args.quiet:
@@ -69,6 +83,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         library=SkillLibrary(workdir / "skills"),
         traces=TraceStore(workdir / "traces"),
         events=events,
+        decisions=decisions,
         config=settings.agent,
     )
     print(f"请求：{text}")
@@ -81,6 +96,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     finally:
         llm.close()
+        jev.close()
 
     _print_result(result)
     return 1 if result.check is not None and not result.check.passed else 0
@@ -104,7 +120,16 @@ def _print_event(event: Event) -> None:
             f"    {data['tool']}：{status}（{data['output_chars']} 字符，{data['latency_ms']} ms）"
         )
     elif event.type == "forge_started":
-        print(f"[技能工坊] 开始归纳 {data['trace_id']}")
+        print(f"[技能工坊] 开始处理 {data['trace_id']}")
+    elif event.type == "decision_made":
+        probs = " · ".join(f"{label} {p:.2f}" for label, p in data["probs"].items())
+        verdict = "通过" if data["passed"] else "未通过"
+        replayed = "，录制回放" if data["replayed"] else ""
+        print(
+            f"    {data['decision_id']}（{data['mode']}）：{probs} → {data['picked']}"
+            f"，阈值 {data['threshold']:.2f} {verdict}"
+            f"（{data['model_version']} · {data['latency_ms']} ms{replayed}）"
+        )
     elif event.type == "forge_step":
         stage = _FORGE_STAGES[data["stage"]]
         detail = ""
@@ -119,9 +144,19 @@ def _print_event(event: Event) -> None:
         print(f"[技能工坊] 新技能 {data['name']} v{data['version']} 已入库（{data['status']}）")
     elif event.type == "skill_rejected":
         print(f"[技能工坊] {data['attempts']} 次尝试都没有通过验证，已丢弃")
+    elif event.type == "forge_finished" and data["outcome"] in _GATE_OUTCOMES:
+        target = f" {data['merge_target']}" if data.get("merge_target") else ""
+        print(f"[技能工坊] {_GATE_OUTCOMES[data['outcome']]}{target}")
 
+
+_GATE_OUTCOMES = {
+    "not_worth": "D5：不值得归纳，只记录",
+    "discarded": "D6：丢弃",
+    "merge_pending": "D6：合并到已有技能（意图已记录，合并由后续版本实现）",
+}
 
 _FORGE_STAGES = {
+    "decide": "决策",
     "generate": "生成",
     "validate": "校验草稿",
     "ast_check": "AST 检查",
@@ -153,12 +188,15 @@ def _print_result(result: RequestResult) -> None:
     forge = result.forge
     if forge is not None:
         learned = forge.cost
-        outcome = f"{forge.skill.name} v{forge.skill.version}" if forge.skill else "丢弃"
+        outcome = f"{forge.skill.name} v{forge.skill.version}" if forge.skill else forge.outcome
         print(
             f"学习：{outcome} · 尝试 {len(forge.attempts)} 次 · 大模型 {learned.llm_calls} 次"
             f" · 输入 {learned.llm_tokens.input_tokens} · 输出 {learned.llm_tokens.output_tokens}"
+            f" · Jev {learned.jev_calls} 次 {learned.jev_ms} ms"
             f" · 学习耗时 {learned.total_ms} ms"
         )
+        if forge.review_reason:
+            print(f"待复核：{forge.review_reason}")
 
 
 if __name__ == "__main__":

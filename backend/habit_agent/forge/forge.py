@@ -5,7 +5,8 @@
 错误交还模型重试，最多 `max_retries` 次；全部失败则丢弃。工坊自己的消耗单独计量，
 不计入请求的单次成本。
 
-D5（是否值得归纳）、D6（新建 / 合并 / 丢弃）由 04 接入；修复与合并由 08 加入。
+生成之前先问 D5（是否值得归纳）和 D6（新建 / 合并到 X / 丢弃），见 `gate.py`。D6 判为
+合并时只记录意图（outcome="merge_pending"），实际的合并与修复由 08 加入。
 """
 
 from __future__ import annotations
@@ -15,9 +16,11 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Literal
 
+from habit_agent.decision import Decision, DecisionClient
 from habit_agent.events import EventType
 from habit_agent.executor import SkillExecutor, check_script
 from habit_agent.forge.draft import SkillDraft, parse_draft
+from habit_agent.forge.gate import GatePlan, plan_distill
 from habit_agent.forge.prompts import (
     distill_system_prompt,
     render_distill_request,
@@ -33,7 +36,16 @@ from habit_agent.trace import Trace, TraceStore
 
 Emit = Callable[[EventType, dict[str, Any]], None]
 ForgeOperation = Literal["distill"]
-ForgeStage = Literal["generate", "validate", "ast_check", "replay"]
+ForgeStage = Literal["decide", "generate", "validate", "ast_check", "replay"]
+ForgeOutcome = Literal["admitted", "rejected", "not_worth", "discarded", "merge_pending"]
+"""admitted / rejected：生成并验证后入库或丢弃；not_worth：D5 判为不值得归纳；
+discarded：D6 选了丢弃；merge_pending：D6 选了合并到已有技能（意图已记录，08 实现）。"""
+
+_GATE_OUTCOMES: dict[str, ForgeOutcome] = {
+    "not_worth": "not_worth",
+    "discard": "discarded",
+    "merge": "merge_pending",
+}
 
 _TRACEBACK_CHARS = 2000
 
@@ -53,12 +65,18 @@ class ForgeAttempt:
 class ForgeReport:
     operation: ForgeOperation
     trace_id: str
-    outcome: Literal["admitted", "rejected"]
+    outcome: ForgeOutcome
     attempts: list[ForgeAttempt]
     cost: PerRequestCost
-    """技能工坊自身的消耗（学习耗时与 token），计入总账，不计入单次成本。"""
+    """技能工坊自身的消耗（学习耗时、token 和 D5/D6 的 Jev 调用），计入总账，不计入单次成本。"""
     skill: SkillVersion | None = None
     commit: Commit | None = None
+    decisions: tuple[Decision, ...] = ()
+    """D5、D6 的判定（off 的决策点不在其中）。"""
+    merge_target: str | None = None
+    """D6 选中"合并到 X"时的 X。"""
+    review_reason: str | None = None
+    """新建的技能为何待人工复核（D6 把握不足或决策后端不可用）。"""
 
 
 class SkillForge:
@@ -71,9 +89,11 @@ class SkillForge:
         scenarios: ScenarioSet,
         traces: TraceStore,
         executor: SkillExecutor,
+        decisions: DecisionClient,
         max_retries: int = 2,
         clock: Clock = default_clock,
     ):
+        self._decisions = decisions
         self._llm = llm
         self._model = model
         self._library = library
@@ -91,11 +111,57 @@ class SkillForge:
         truth: Mapping[str, Any],
         trace: Trace,
         emit: Emit,
+        request_id: str | None = None,
     ) -> ForgeReport:
-        """从一条检查器判 pass 的轨迹新建技能。"""
+        """处理一条检查器判 pass 的轨迹：先过 D5、D6，需要新建时再归纳。"""
         started = self._clock()
         meter = Meter()
         emit("forge_started", {"operation": "distill", "trace_id": trace.trace_id})
+        plan = plan_distill(
+            self._decisions,
+            request_text=request_text,
+            trace=trace,
+            skills=self._library.active_skills(),
+            request_id=request_id,
+            meter=meter,
+            emit=emit,
+        )
+        if plan.errors:
+            emit(
+                "forge_step",
+                {
+                    "operation": "distill",
+                    "trace_id": trace.trace_id,
+                    "attempt": 0,
+                    "stage": "decide",
+                    "ok": False,
+                    "errors": list(plan.errors),
+                },
+            )
+        if plan.action != "distill":
+            report = ForgeReport(
+                operation="distill",
+                trace_id=trace.trace_id,
+                outcome=_GATE_OUTCOMES[plan.action],
+                attempts=[],
+                cost=meter.snapshot(elapsed_ms(self._clock, started)),
+                decisions=plan.decisions,
+                merge_target=plan.merge_target,
+            )
+            return self._finish(report, emit)
+        return self._generate(request_text, scenario_id, truth, trace, emit, plan, meter, started)
+
+    def _generate(
+        self,
+        request_text: str,
+        scenario_id: str,
+        truth: Mapping[str, Any],
+        trace: Trace,
+        emit: Emit,
+        plan: GatePlan,
+        meter: Meter,
+        started: float,
+    ) -> ForgeReport:
 
         def step(attempt: int, stage: ForgeStage, errors: list[str], **extra: Any) -> None:
             emit(
@@ -156,7 +222,7 @@ class SkillForge:
                 errors = self._verify(draft, case, meter, partial(step, attempt))
                 if not errors:
                     attempts.append(ForgeAttempt(attempt))
-                    admitted = self._admit(draft, case, trace.trace_id, attempt)
+                    admitted = self._admit(draft, case, trace.trace_id, attempt, plan.review_reason)
                     break
             attempts.append(ForgeAttempt(attempt, errors))
             messages += [
@@ -177,6 +243,8 @@ class SkillForge:
                     "when_to_use": skill.when_to_use,
                     "attempts": len(attempts),
                     "commit": commit.sha,
+                    "needs_review": plan.review_reason is not None,
+                    "review_reason": plan.review_reason,
                 },
             )
         else:
@@ -197,16 +265,23 @@ class SkillForge:
             cost=cost,
             skill=admitted[0] if admitted else None,
             commit=admitted[1] if admitted else None,
+            decisions=plan.decisions,
+            review_reason=plan.review_reason if admitted else None,
         )
+        return self._finish(report, emit)
+
+    @staticmethod
+    def _finish(report: ForgeReport, emit: Emit) -> ForgeReport:
         emit(
             "forge_finished",
             {
-                "operation": "distill",
-                "trace_id": trace.trace_id,
+                "operation": report.operation,
+                "trace_id": report.trace_id,
                 "outcome": report.outcome,
                 "skill": report.skill.name if report.skill else None,
-                "attempts": len(attempts),
-                "cost": cost.to_dict(),
+                "merge_target": report.merge_target,
+                "attempts": len(report.attempts),
+                "cost": report.cost.to_dict(),
             },
         )
         return report
@@ -249,7 +324,12 @@ class SkillForge:
         return [], extra
 
     def _admit(
-        self, draft: SkillDraft, case: RegressionCase, trace_id: str, attempt: int
+        self,
+        draft: SkillDraft,
+        case: RegressionCase,
+        trace_id: str,
+        attempt: int,
+        review_reason: str | None,
     ) -> tuple[SkillVersion, Commit]:
         content = SkillContent(
             name=self._library.available_name(draft.name),
@@ -262,7 +342,9 @@ class SkillForge:
             cases=(case,),
         )
         notes = [f"验证：第 {attempt} 次生成通过 AST 检查与重放验证（检查器 pass）"]
-        return self._library.admit(content, source_trace=trace_id, notes=notes)
+        return self._library.admit(
+            content, source_trace=trace_id, notes=notes, review_reason=review_reason
+        )
 
 
 def _final_content(trace: Trace) -> dict[str, Any]:

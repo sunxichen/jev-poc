@@ -70,9 +70,17 @@ class SkillLibrary:
         return candidate
 
     def admit(
-        self, content: SkillContent, *, source_trace: str, notes: Sequence[str] = ()
+        self,
+        content: SkillContent,
+        *,
+        source_trace: str,
+        notes: Sequence[str] = (),
+        review_reason: str | None = None,
     ) -> tuple[SkillVersion, Commit]:
-        """以 v1、active 入库一个新技能，并提交到技能库仓库。"""
+        """以 v1、active 入库一个新技能，并提交到技能库仓库。
+
+        `review_reason` 不为空时，技能在 meta.json 里标记为待人工复核（仍然 active）。
+        """
         if not SKILL_NAME_PATTERN.fullmatch(content.name):
             raise ValueError(f"技能名不合法：{content.name}")
         skill_dir = self._root / content.name
@@ -87,7 +95,7 @@ class SkillLibrary:
         )
         self._write_version_files(skill_dir, skill)
         self._write_version_files(skill_dir / VERSIONS_DIR / "v1", skill)
-        self._write_meta(skill_dir, _new_meta(skill.status, skill.version))
+        self._write_meta(skill_dir, _new_meta(skill.status, skill.version, review_reason))
         changelog = [
             "# CHANGELOG",
             "",
@@ -95,6 +103,7 @@ class SkillLibrary:
             "",
             f"- 来源轨迹：{source_trace}",
             *(f"- {note}" for note in notes),
+            *([f"- 待复核：{review_reason}"] if review_reason else []),
             "",
         ]
         (skill_dir / CHANGELOG_FILE).write_text("\n".join(changelog), encoding="utf-8")
@@ -168,10 +177,11 @@ class SkillLibrary:
         )
 
 
-def _new_meta(status: SkillStatus, version: int) -> dict[str, Any]:
+def _new_meta(status: SkillStatus, version: int, review_reason: str | None) -> dict[str, Any]:
     return {
         "status": status,
         "current_version": version,
+        "review": {"needed": review_reason is not None, "reason": review_reason},
         "stats": {
             "matched": 0,
             "succeeded": 0,

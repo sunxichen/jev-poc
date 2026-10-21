@@ -1,0 +1,115 @@
+# 决策点配置（DESIGN 第 6 节、6.1 节）：每个决策点的模式、原语、阈值和帧。
+#
+# mode：active（判定生效）| shadow（判定并记账，不影响流程）| off（不判定）。
+# threshold：判定通过所需的最低值。Choice 用胜出项概率，Noul 用 yes 概率（不用 confidence）。
+#   阈值是针对 jev-1.14.0 的初始值，按决策点单独校准（ADR-0002）。
+# frame.include：状态里允许出现的字段及截断方式（未声明的字段不会进入状态）。
+#   max_chars：字符串字段的最大字符数；max_items：列表 / 映射最多保留的条数；
+#   max_chars_each：列表 / 映射里每个字符串值的最大字符数；field：列表元素是对象时只取该字段。
+# frame.exclude：故意不看的字段及原因。
+# mode 的值要加引号：YAML 1.1 会把裸写的 off 读成布尔值 false。
+# 问题文本（英文，ADR-0003）和动态选项在使用方的代码里组装，不放在这里。
+
+D1:
+  name: skill.match
+  mode: "active"
+  primitive: choice
+  threshold: 0.80
+  frame:
+    include:
+      request: {max_chars: 2000}
+      parsed: {max_items: 10, max_chars_each: 200}
+    exclude:
+      - field: chat_history
+        reason: 匹配只看当前请求，历史会引入无关相似度
+      - field: skills
+        reason: 候选技能的 when_to_use / not_for 作为 Choice 选项传入，不重复放进状态
+
+D2:
+  name: skill.precondition
+  mode: "active"
+  primitive: noul
+  threshold: 0.70
+  frame:
+    include:
+      request: {max_chars: 2000}
+      parsed: {max_items: 10, max_chars_each: 200}
+      facts: {max_items: 20, max_chars_each: 300}
+    exclude:
+      - field: chat_history
+        reason: 前置条件只针对当前请求
+      - field: tool_outputs
+        reason: 数字和日期的比较由事实提供器算好写进 facts，Jev 不看原始数据（ADR-0006）
+
+D3:
+  name: param.enum
+  mode: "active"
+  primitive: choice
+  threshold: 0.75
+  frame:
+    include:
+      request: {max_chars: 2000}
+      param: {max_chars: 500}
+    exclude:
+      - field: other_params
+        reason: 每个枚举参数单独判断，其他参数的取值会带来干扰
+
+D4:
+  name: result.verify
+  mode: "active"
+  primitive: noul
+  threshold: 0.60
+  frame:
+    include:
+      request: {max_chars: 2000}
+      skill: {max_chars: 100}
+      summary: {max_chars: 2000}
+      staged_effects: {max_items: 20, max_chars_each: 300}
+    exclude:
+      - field: script
+        reason: 只判断结果是否满足请求，不审阅脚本代码
+      - field: tool_outputs
+        reason: 技能脚本返回的英文 summary 已概括结果，原始输出过长
+
+D5:
+  name: trace.worth_distill
+  mode: "active"
+  primitive: noul
+  threshold: 0.60
+  frame:
+    include:
+      request: {max_chars: 2000}
+      tool_sequence: {max_items: 30, max_chars_each: 200}
+    exclude:
+      - field: tool_outputs
+        reason: 只看步骤的形状（工具名和参数名），具体数据会掩盖"只是参数不同"
+      - field: checker
+        reason: 检查器结论只用于评测和工坊验证，决策后端看不到
+
+D6:
+  name: skill.dedup
+  mode: "active"
+  primitive: choice
+  threshold: 0.70
+  frame:
+    include:
+      request: {max_chars: 2000}
+      tool_sequence: {max_items: 30, max_chars_each: 200}
+    exclude:
+      - field: tool_outputs
+        reason: 只按请求和步骤比对，具体数据与去重无关
+      - field: skills
+        reason: 候选技能的 when_to_use 作为 Choice 选项传入，不重复放进状态
+
+D7:
+  name: tool.admission
+  mode: "off"
+  primitive: noul
+  threshold: 0.30
+  frame:
+    include:
+      task: {max_chars: 1000}
+      chunk: {max_chars: 4000}
+    exclude:
+      - field: chat_history
+        reason: 只按当前任务目标判断这一块是否仍然需要

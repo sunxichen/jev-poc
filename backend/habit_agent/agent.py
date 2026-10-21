@@ -14,6 +14,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
+from habit_agent.decision import DecisionClient
 from habit_agent.events import EventBus, EventType
 from habit_agent.executor import SkillExecutor
 from habit_agent.forge import ForgeReport, SkillForge
@@ -62,6 +63,7 @@ class HabitAgent:
         library: SkillLibrary,
         traces: TraceStore,
         events: EventBus,
+        decisions: DecisionClient,
         config: AgentConfig,
         clock: Clock = default_clock,
         today: Callable[[], date] = date.today,
@@ -84,6 +86,7 @@ class HabitAgent:
             traces=traces,
             executor=executor
             or SkillExecutor(timeout_seconds=config.script_timeout_seconds, clock=clock),
+            decisions=decisions,
             max_retries=config.forge_max_retries,
             clock=clock,
         )
@@ -127,6 +130,7 @@ class HabitAgent:
                 truth=request.truth,
                 trace=recorder.trace,
                 emit=emit,
+                request_id=request_id,
             )
         return RequestResult(
             request_id=request_id,

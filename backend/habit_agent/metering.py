@@ -37,7 +37,7 @@ class TokenUsage:
 
 @dataclass(frozen=True)
 class PerRequestCost:
-    """单次成本。技能工坊与决策后端的消耗由后续 ticket 加入。"""
+    """单次成本。决策后端（Jev）单列：按输入 token 计费，耗时只计调用本身。"""
 
     llm_calls: int
     llm_tokens: TokenUsage
@@ -45,6 +45,9 @@ class PerRequestCost:
     tool_calls: int
     tool_ms: int
     total_ms: int
+    jev_calls: int = 0
+    jev_input_tokens: int = 0
+    jev_ms: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -59,6 +62,9 @@ class Meter:
         self._llm_ms = 0
         self._tool_calls = 0
         self._tool_ms = 0
+        self._jev_calls = 0
+        self._jev_input_tokens = 0
+        self._jev_ms = 0
 
     def record_llm(self, usage: TokenUsage, latency_ms: int) -> None:
         self._llm_calls += 1
@@ -69,6 +75,11 @@ class Meter:
         self._tool_calls += 1
         self._tool_ms += latency_ms
 
+    def record_decision(self, input_tokens: int, latency_ms: int) -> None:
+        self._jev_calls += 1
+        self._jev_input_tokens += input_tokens
+        self._jev_ms += latency_ms
+
     def snapshot(self, total_ms: int) -> PerRequestCost:
         return PerRequestCost(
             llm_calls=self._llm_calls,
@@ -77,4 +88,7 @@ class Meter:
             tool_calls=self._tool_calls,
             tool_ms=self._tool_ms,
             total_ms=total_ms,
+            jev_calls=self._jev_calls,
+            jev_input_tokens=self._jev_input_tokens,
+            jev_ms=self._jev_ms,
         )

@@ -20,6 +20,7 @@ EventType = Literal[
     "forge_finished",
     "skill_admitted",
     "skill_rejected",
+    "decision_made",
 ]
 
 
