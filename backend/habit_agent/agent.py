@@ -1,8 +1,9 @@
 """HabitAgent 中间件主入口：处理一条请求。
 
 对外只有 `handle`。内部按 Harness 的三个挂载点组织：请求前（快通道，05）、
-工具返回后（入口裁剪，17）、任务结束后（技能工坊，03）。快通道接入之前，
-所有请求都交给慢通道。
+工具返回后（入口裁剪，17）、任务结束后（技能工坊）。快通道接入之前，
+所有请求都交给慢通道。检查器判 pass 的轨迹交给技能工坊归纳；工坊同步运行，
+`handle` 在它完成后才返回（ADR-0005）。
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from habit_agent.events import EventBus, EventType
+from habit_agent.executor import SkillExecutor
+from habit_agent.forge import ForgeReport, SkillForge
 from habit_agent.library import SkillLibrary
 from habit_agent.llm import LLMClient
 from habit_agent.metering import Clock, Meter, PerRequestCost, default_clock, elapsed_ms
@@ -45,6 +48,9 @@ class RequestResult:
     trace: Trace
     trace_path: Path
     cost: PerRequestCost
+    """单次成本，不含技能工坊。"""
+    forge: ForgeReport | None = None
+    """技能工坊对这条请求做的工作；没有触发时为 None。"""
 
 
 class HabitAgent:
@@ -59,6 +65,7 @@ class HabitAgent:
         config: AgentConfig,
         clock: Clock = default_clock,
         today: Callable[[], date] = date.today,
+        executor: SkillExecutor | None = None,
     ):
         self._scenarios = scenarios
         self._library = library
@@ -68,6 +75,17 @@ class HabitAgent:
         self._today = today
         self._slow_path = SlowPath(
             llm, model=config.models.agent, max_steps=config.slow_path_max_steps
+        )
+        self._forge = SkillForge(
+            llm=llm,
+            model=config.models.forge,
+            library=library,
+            scenarios=scenarios,
+            traces=traces,
+            executor=executor
+            or SkillExecutor(timeout_seconds=config.script_timeout_seconds, clock=clock),
+            max_retries=config.forge_max_retries,
+            clock=clock,
         )
         self._request_count = 0
 
@@ -99,6 +117,17 @@ class HabitAgent:
 
         cost = meter.snapshot(elapsed_ms(self._clock, started))
         emit("metrics_updated", {"path": "slow", "cost": cost.to_dict()})
+
+        forge = None
+        if check is not None and check.passed:
+            assert request.scenario is not None and request.truth is not None
+            forge = self._forge.distill(
+                request_text=request.text,
+                scenario_id=request.scenario,
+                truth=request.truth,
+                trace=recorder.trace,
+                emit=emit,
+            )
         return RequestResult(
             request_id=request_id,
             path="slow",
@@ -108,6 +137,7 @@ class HabitAgent:
             trace=recorder.trace,
             trace_path=trace_path,
             cost=cost,
+            forge=forge,
         )
 
     def _check(self, request: Request, outcome: Outcome) -> CheckResult | None:

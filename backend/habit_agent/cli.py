@@ -103,6 +103,30 @@ def _print_event(event: Event) -> None:
         print(
             f"    {data['tool']}：{status}（{data['output_chars']} 字符，{data['latency_ms']} ms）"
         )
+    elif event.type == "forge_started":
+        print(f"[技能工坊] 开始归纳 {data['trace_id']}")
+    elif event.type == "forge_step":
+        stage = _FORGE_STAGES[data["stage"]]
+        detail = ""
+        if data["stage"] == "generate" and data["ok"]:
+            detail = (
+                f"（{data['model']} · 输入 {data['input_tokens']} · 输出 {data['output_tokens']}"
+                f" · {data['latency_ms']} ms）"
+            )
+        status = "通过" if data["ok"] else "未通过：" + "；".join(data["errors"])[:300]
+        print(f"    第 {data['attempt']} 次 · {stage}：{status}{detail}")
+    elif event.type == "skill_admitted":
+        print(f"[技能工坊] 新技能 {data['name']} v{data['version']} 已入库（{data['status']}）")
+    elif event.type == "skill_rejected":
+        print(f"[技能工坊] {data['attempts']} 次尝试都没有通过验证，已丢弃")
+
+
+_FORGE_STAGES = {
+    "generate": "生成",
+    "validate": "校验草稿",
+    "ast_check": "AST 检查",
+    "replay": "重放验证",
+}
 
 
 def _print_result(result: RequestResult) -> None:
@@ -126,6 +150,15 @@ def _print_result(result: RequestResult) -> None:
         f" · 总耗时 {cost.total_ms} ms"
     )
     print(f"轨迹：{result.trace_path}")
+    forge = result.forge
+    if forge is not None:
+        learned = forge.cost
+        outcome = f"{forge.skill.name} v{forge.skill.version}" if forge.skill else "丢弃"
+        print(
+            f"学习：{outcome} · 尝试 {len(forge.attempts)} 次 · 大模型 {learned.llm_calls} 次"
+            f" · 输入 {learned.llm_tokens.input_tokens} · 输出 {learned.llm_tokens.output_tokens}"
+            f" · 学习耗时 {learned.total_ms} ms"
+        )
 
 
 if __name__ == "__main__":

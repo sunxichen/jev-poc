@@ -15,6 +15,11 @@ EventType = Literal[
     "llm_step",
     "tool_step",
     "metrics_updated",
+    "forge_started",
+    "forge_step",
+    "forge_finished",
+    "skill_admitted",
+    "skill_rejected",
 ]
 
 

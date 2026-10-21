@@ -30,6 +30,10 @@ class ModelsConfig(BaseModel):
 class AgentConfig(BaseModel):
     models: ModelsConfig = ModelsConfig()
     slow_path_max_steps: int = 20
+    script_timeout_seconds: float = 60.0
+    """技能脚本在子进程中的执行时限（DESIGN 8.4）。"""
+    forge_max_retries: int = 2
+    """技能工坊生成或验证失败后，带着错误重试的次数。"""
 
 
 class Settings(BaseSettings):

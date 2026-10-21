@@ -1,4 +1,4 @@
-"""HabitAgent 主入口 seam：技能库为空时的 S1 冷启动。
+"""HabitAgent 主入口 seam：技能库为空时的 S1 冷启动（慢通道部分；归纳见 test_skill_forge）。
 
 这是主入口测试的范例：只替换大模型（`ScriptedLLM`）和时间（`FakeClock`），
 场景、Tool SDK 宿主、慢通道、轨迹存储、事件总线都用真实实现。期望值来自
@@ -14,8 +14,9 @@ from habit_agent.agent import Request
 from habit_agent.metering import TokenUsage
 from habit_agent.settings import AgentConfig
 from tests.conftest import HarnessFactory
-from tests.support.fake_llm import answer, call_tool
+from tests.support.fake_llm import Step, answer, call_tool
 from tests.support.s1_scripts import S1_COLD_START_STEPS, s1_cold_start_script
+from tests.support.s1_skills import forge_reply, s1_skill
 
 PARAMS: dict[str, Any] = {
     "dept": "华东",
@@ -36,8 +37,13 @@ USAGES = [
 LATENCIES_MS = [2300, 900, 1100, 1500, 1700, 800]
 
 
+def cold_start(**kwargs: Any) -> list[Step]:
+    """冷启动脚本加一步技能工坊回复：检查器判 pass 的轨迹都会触发归纳。"""
+    return s1_cold_start_script(PARAMS, **kwargs) + [forge_reply(s1_skill(PARAMS))]
+
+
 def test_cold_start_takes_slow_path_and_passes_checker(harness_factory: HarnessFactory) -> None:
-    harness = harness_factory(s1_cold_start_script(PARAMS))
+    harness = harness_factory(cold_start())
     assert harness.library.is_empty()
 
     result = harness.agent.handle(REQUEST)
@@ -50,9 +56,7 @@ def test_cold_start_takes_slow_path_and_passes_checker(harness_factory: HarnessF
 
 
 def test_trace_follows_design_format(harness_factory: HarnessFactory) -> None:
-    harness = harness_factory(
-        s1_cold_start_script(PARAMS, usages=USAGES, latencies_ms=LATENCIES_MS)
-    )
+    harness = harness_factory(cold_start(usages=USAGES, latencies_ms=LATENCIES_MS))
 
     result = harness.agent.handle(REQUEST)
     lines = result.trace_path.read_text(encoding="utf-8").splitlines()
@@ -105,9 +109,7 @@ def test_trace_follows_design_format(harness_factory: HarnessFactory) -> None:
 
 
 def test_per_request_cost_separates_tokens_and_latency(harness_factory: HarnessFactory) -> None:
-    harness = harness_factory(
-        s1_cold_start_script(PARAMS, usages=USAGES, latencies_ms=LATENCIES_MS)
-    )
+    harness = harness_factory(cold_start(usages=USAGES, latencies_ms=LATENCIES_MS))
 
     cost = harness.agent.handle(REQUEST).cost
 
@@ -119,13 +121,14 @@ def test_per_request_cost_separates_tokens_and_latency(harness_factory: HarnessF
 
 
 def test_events_report_each_llm_and_tool_step(harness_factory: HarnessFactory) -> None:
-    harness = harness_factory(s1_cold_start_script(PARAMS))
+    harness = harness_factory(cold_start())
 
     result = harness.agent.handle(REQUEST)
 
     types = harness.event_types()
     assert types[0] == "request_received"
-    assert types[-1] == "metrics_updated"
+    assert types.index("metrics_updated") < types.index("forge_started")
+    assert types[-1] == "forge_finished"
     assert types.count("llm_step") == S1_COLD_START_STEPS
     assert [e.data["tool"] for e in harness.events if e.type == "tool_step"] == [
         "list_tables",
@@ -139,7 +142,8 @@ def test_events_report_each_llm_and_tool_step(harness_factory: HarnessFactory) -
     first_step = next(e for e in harness.events if e.type == "llm_step")
     assert first_step.data["tool_calls"] == [{"name": "list_tables", "args": {}}]
     assert first_step.data["input_tokens"] == 1000
-    assert harness.events[-1].data["cost"]["llm_calls"] == S1_COLD_START_STEPS
+    metrics = next(e for e in harness.events if e.type == "metrics_updated")
+    assert metrics.data["cost"]["llm_calls"] == S1_COLD_START_STEPS
 
 
 def test_wrong_export_is_judged_fail_with_reason(harness_factory: HarnessFactory) -> None:
@@ -158,7 +162,7 @@ def test_tool_error_is_returned_to_the_model(harness_factory: HarnessFactory) ->
     harness = harness_factory(
         [
             call_tool("query_sql", {"sql": "SELECT no_such_column FROM orders"}),
-            *s1_cold_start_script(PARAMS),
+            *cold_start(),
         ]
     )
 
@@ -172,7 +176,7 @@ def test_tool_error_is_returned_to_the_model(harness_factory: HarnessFactory) ->
 
 
 def test_model_receives_request_and_scenario_tools(harness_factory: HarnessFactory) -> None:
-    harness = harness_factory(s1_cold_start_script(PARAMS))
+    harness = harness_factory(cold_start())
 
     harness.agent.handle(REQUEST)
 

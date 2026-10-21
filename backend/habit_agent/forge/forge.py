@@ -1,0 +1,272 @@
+"""技能工坊：把慢通道的成功轨迹沉淀为技能（CONTEXT：归纳）。
+
+同步运行（ADR-0005）：HabitAgent 在返回前等它处理完。每次尝试依次做：forge 模型生成
+技能草稿 → 校验草稿结构 → AST 白名单检查 → 沙箱重放验证（检查器判 pass）。失败时把
+错误交还模型重试，最多 `max_retries` 次；全部失败则丢弃。工坊自己的消耗单独计量，
+不计入请求的单次成本。
+
+D5（是否值得归纳）、D6（新建 / 合并 / 丢弃）由 04 接入；修复与合并由 08 加入。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from functools import partial
+from typing import Any, Literal
+
+from habit_agent.events import EventType
+from habit_agent.executor import SkillExecutor, check_script
+from habit_agent.forge.draft import SkillDraft, parse_draft
+from habit_agent.forge.prompts import (
+    distill_system_prompt,
+    render_distill_request,
+    retry_message,
+    strip_paths,
+)
+from habit_agent.library import Commit, RegressionCase, SkillContent, SkillLibrary, SkillVersion
+from habit_agent.llm import ChatMessage, LLMClient, LLMError, ModelConfig
+from habit_agent.metering import Clock, Meter, PerRequestCost, default_clock, elapsed_ms
+from habit_agent.scenarios import Outcome, ScenarioSet
+from habit_agent.tools_sdk import ToolHost
+from habit_agent.trace import Trace, TraceStore
+
+Emit = Callable[[EventType, dict[str, Any]], None]
+ForgeOperation = Literal["distill"]
+ForgeStage = Literal["generate", "validate", "ast_check", "replay"]
+
+_TRACEBACK_CHARS = 2000
+
+
+@dataclass(frozen=True)
+class ForgeAttempt:
+    attempt: int
+    errors: list[str] = field(default_factory=list)
+    """这次尝试没通过的原因；为空表示通过。"""
+
+    @property
+    def passed(self) -> bool:
+        return not self.errors
+
+
+@dataclass(frozen=True)
+class ForgeReport:
+    operation: ForgeOperation
+    trace_id: str
+    outcome: Literal["admitted", "rejected"]
+    attempts: list[ForgeAttempt]
+    cost: PerRequestCost
+    """技能工坊自身的消耗（学习耗时与 token），计入总账，不计入单次成本。"""
+    skill: SkillVersion | None = None
+    commit: Commit | None = None
+
+
+class SkillForge:
+    def __init__(
+        self,
+        *,
+        llm: LLMClient,
+        model: ModelConfig,
+        library: SkillLibrary,
+        scenarios: ScenarioSet,
+        traces: TraceStore,
+        executor: SkillExecutor,
+        max_retries: int = 2,
+        clock: Clock = default_clock,
+    ):
+        self._llm = llm
+        self._model = model
+        self._library = library
+        self._scenarios = scenarios
+        self._traces = traces
+        self._executor = executor
+        self._max_retries = max_retries
+        self._clock = clock
+
+    def distill(
+        self,
+        *,
+        request_text: str,
+        scenario_id: str,
+        truth: Mapping[str, Any],
+        trace: Trace,
+        emit: Emit,
+    ) -> ForgeReport:
+        """从一条检查器判 pass 的轨迹新建技能。"""
+        started = self._clock()
+        meter = Meter()
+        emit("forge_started", {"operation": "distill", "trace_id": trace.trace_id})
+
+        def step(attempt: int, stage: ForgeStage, errors: list[str], **extra: Any) -> None:
+            emit(
+                "forge_step",
+                {
+                    "operation": "distill",
+                    "trace_id": trace.trace_id,
+                    "attempt": attempt,
+                    "stage": stage,
+                    "ok": not errors,
+                    "errors": errors,
+                    **extra,
+                },
+            )
+
+        tools = self._scenarios.tools()
+        messages = [
+            ChatMessage(role="system", content=distill_system_prompt()),
+            ChatMessage(
+                role="user",
+                content=render_distill_request(request_text, trace, tools, self._traces.read_blob),
+            ),
+        ]
+        expected = _final_content(trace)
+        attempts: list[ForgeAttempt] = []
+        admitted: tuple[SkillVersion, Commit] | None = None
+
+        for attempt in range(1, self._max_retries + 2):
+            try:
+                response = self._llm.complete(messages, model=self._model)
+            except LLMError as exc:
+                errors = [f"调用技能工坊模型失败：{exc}"]
+                step(attempt, "generate", errors)
+                attempts.append(ForgeAttempt(attempt, errors))
+                continue
+            meter.record_llm(response.usage, response.latency_ms)
+            step(
+                attempt,
+                "generate",
+                [],
+                model=response.model,
+                input_tokens=response.usage.input_tokens,
+                output_tokens=response.usage.output_tokens,
+                cached_tokens=response.usage.cached_tokens,
+                latency_ms=response.latency_ms,
+            )
+
+            draft, errors = parse_draft(response.content)
+            step(attempt, "validate", errors)
+            if draft is not None:
+                case = RegressionCase(
+                    params=draft.case_params,
+                    scenario=scenario_id,
+                    truth=dict(truth),
+                    expected=expected,
+                    source_trace=trace.trace_id,
+                )
+                errors = self._verify(draft, case, meter, partial(step, attempt))
+                if not errors:
+                    attempts.append(ForgeAttempt(attempt))
+                    admitted = self._admit(draft, case, trace.trace_id, attempt)
+                    break
+            attempts.append(ForgeAttempt(attempt, errors))
+            messages += [
+                response.as_message(),
+                ChatMessage(role="user", content=retry_message(errors)),
+            ]
+
+        cost = meter.snapshot(elapsed_ms(self._clock, started))
+        if admitted is not None:
+            skill, commit = admitted
+            emit(
+                "skill_admitted",
+                {
+                    "trace_id": trace.trace_id,
+                    "name": skill.name,
+                    "version": skill.version,
+                    "status": skill.status,
+                    "when_to_use": skill.when_to_use,
+                    "attempts": len(attempts),
+                    "commit": commit.sha,
+                },
+            )
+        else:
+            emit(
+                "skill_rejected",
+                {
+                    "trace_id": trace.trace_id,
+                    "operation": "distill",
+                    "attempts": len(attempts),
+                    "errors": attempts[-1].errors,
+                },
+            )
+        report = ForgeReport(
+            operation="distill",
+            trace_id=trace.trace_id,
+            outcome="admitted" if admitted else "rejected",
+            attempts=attempts,
+            cost=cost,
+            skill=admitted[0] if admitted else None,
+            commit=admitted[1] if admitted else None,
+        )
+        emit(
+            "forge_finished",
+            {
+                "operation": "distill",
+                "trace_id": trace.trace_id,
+                "outcome": report.outcome,
+                "skill": report.skill.name if report.skill else None,
+                "attempts": len(attempts),
+                "cost": cost.to_dict(),
+            },
+        )
+        return report
+
+    def _verify(
+        self,
+        draft: SkillDraft,
+        case: RegressionCase,
+        meter: Meter,
+        step: Callable[..., None],
+    ) -> list[str]:
+        violations = check_script(draft.script)
+        step("ast_check", violations)
+        if violations:
+            return ["技能脚本没有通过 AST 白名单检查：", *violations]
+        errors, extra = self._replay(draft.script, case, meter)
+        step("replay", errors, **extra)
+        return errors
+
+    def _replay(
+        self, script: str, case: RegressionCase, meter: Meter
+    ) -> tuple[list[str], dict[str, Any]]:
+        """重放验证：直接执行模式的新宿主 + 沙箱执行 + 场景检查器。"""
+        host = ToolHost(self._scenarios.tools(), meter=meter, clock=self._clock)
+        result = self._executor.run(script, case.params, host)
+        extra: dict[str, Any] = {"latency_ms": result.latency_ms, "tool_calls": result.tool_calls}
+        if result.error is not None:
+            detail = result.error.describe()[-_TRACEBACK_CHARS:]
+            return [f"重放执行失败（{result.error.kind}）：{detail}"], extra
+        assert result.output is not None
+        answer = result.output.get("answer")
+        outcome = Outcome(
+            answer=answer if isinstance(answer, str) else result.summary,
+            artifacts=host.artifacts,
+        )
+        check = self._scenarios.get(case.scenario).check(case.truth, outcome)
+        extra["summary"] = result.summary
+        if not check.passed:
+            return ["重放结果没有通过检查器：" + "；".join(check.reasons)], extra
+        return [], extra
+
+    def _admit(
+        self, draft: SkillDraft, case: RegressionCase, trace_id: str, attempt: int
+    ) -> tuple[SkillVersion, Commit]:
+        content = SkillContent(
+            name=self._library.available_name(draft.name),
+            description=draft.description,
+            when_to_use=draft.when_to_use,
+            not_for=draft.not_for,
+            preconditions=draft.preconditions,
+            params_schema=draft.params_schema,
+            script=draft.script,
+            cases=(case,),
+        )
+        notes = [f"验证：第 {attempt} 次生成通过 AST 检查与重放验证（检查器 pass）"]
+        return self._library.admit(content, source_trace=trace_id, notes=notes)
+
+
+def _final_content(trace: Trace) -> dict[str, Any]:
+    final = next((e for e in reversed(trace.events) if e["type"] == "final"), None)
+    content = dict(final["content"]) if final else {}
+    content["artifacts"] = strip_paths(content.get("artifacts", []))
+    return content

@@ -1,6 +1,6 @@
 # 03 技能脚本执行器、技能库与归纳入库
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: 02
 
@@ -24,3 +24,23 @@ Parent: `.scratch/habit-agent/PRD.md`
 - 02 S1 场景与慢通道冷启动（`02-s1-slow-path-cold-start.md`）
 
 ## Comments
+
+### 2026-10-21 Orchestrator 验收
+
+- 实现者：worker w03（claude-opus-5-5）。
+- `make check` 由 Orchestrator 复跑通过：pytest 69 passed / 3 deselected，ruff 和 pyright 无错误。
+- 4 条验收标准都有对应测试：执行器 seam 26 条，归纳 seam 10 条。
+- 真实 DeepSeek 冷启动加归纳跑了两次，两次都在第 1 次生成时就通过并入库。技能库仓库里各有一次提交，工作区干净。
+- 主要约定：
+  - 执行器接口是 `SkillExecutor.run(script, params, host)`。
+  - `ExecError.kind` 取值为 rejected、timeout、exception、bad_result、crashed。
+  - 技能的 status 以 meta.json 为准。
+  - `versions/vN/` 里也保存当前版本的快照。
+  - 回归用例同时存技能参数和场景真实参数（params 和 truth）。
+  - 技能库仓库使用仓库本地配置的提交者 `HabitAgent <habit-agent@localhost>`。
+  - 技能工坊的 `metrics_updated` 先于 `forge_*` 事件发出。
+- **风险：归纳出的技能偏窄**。真实模型从单条轨迹归纳时，只把部门和月份做成参数，指标和交付格式写死在脚本里，脚本还照搬了轨迹里的探查调用。这会压低命中率。后续处理：
+  - 05 手动验证时观察命中情况。
+  - 08 的合并和修复可以扩大技能的覆盖范围。
+  - 必要时调整 `forge/distill_system_prompt.md`。
+- **演示风险**：真实环境下一次归纳要 2.4 到 3.5 分钟，技能工坊用 `deepseek-v4-pro`，推理强度 high。13 和 14 需要考虑这段等待。
