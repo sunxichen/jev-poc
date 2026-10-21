@@ -125,6 +125,63 @@ def narrow_script(only_dept: str = "华东") -> str:
     )
 
 
+def renamed_script(script: str = S1_SKILL_SCRIPT) -> str:
+    """适应环境变化（orders.amount 改名为 total_amount）的脚本。"""
+    return script.replace("SUM(amount)", "SUM(total_amount)")
+
+
+SALES_TABLE_SKILL_NAME = "monthly_dept_sales_table"
+
+SALES_TABLE_SCRIPT = """def run(params, sdk):
+    dept, month = params["dept"], params["month"]
+    sql = (
+        "SELECT ROUND(SUM(amount), 2) AS value FROM orders "
+        "WHERE dept = '" + dept + "' AND substr(order_date, 1, 7) = '" + month + "' "
+        "AND status = '已完成'"
+    )
+    value = sdk.call("query_sql", sql=sql)["rows"][0][0]
+    sdk.call(
+        "write_excel",
+        filename=dept + "_" + month + "_销售额",
+        columns=["部门", "月份", "销售额"],
+        rows=[[dept, month, value]],
+    )
+    return {"value": value, "summary": "Computed sales of " + dept + " in " + month}
+"""
+"""偏窄的技能脚本：只支持"销售额 + 表格"（03 实测中真实模型归纳出的就是这种）。"""
+
+
+def sales_table_skill(case_params: dict[str, Any]) -> dict[str, Any]:
+    """偏窄的技能：参数只有部门和月份，指标和交付格式写死。"""
+    properties = S1_PARAMS_SCHEMA["properties"]
+    return s1_skill(
+        case_params,
+        name=SALES_TABLE_SKILL_NAME,
+        when_to_use="The user asks for the sales amount of one department in one month as a table.",
+        not_for="Order counts, average order value, charts, or comparisons across departments.",
+        params_schema={
+            "type": "object",
+            "required": ["dept", "month"],
+            "properties": {"dept": properties["dept"], "month": properties["month"]},
+        },
+        script=SALES_TABLE_SCRIPT,
+    )
+
+
+def upgrade_reply(
+    skill: dict[str, Any],
+    *,
+    change_summary: str = "按新的字段名查询金额",
+    pitfall: str = "orders 表的金额字段已改名为 total_amount，查询前以 describe_table 的结果为准。",
+    regression_params: list[dict[str, Any]] | None = None,
+) -> LLMResponse:
+    """一步：技能工坊模型给出升级后的技能（修复或合并）。"""
+    reply = {**skill, "change_summary": change_summary, "pitfall": pitfall}
+    if regression_params is not None:
+        reply["regression_params"] = regression_params
+    return forge_reply(reply)
+
+
 def forge_reply(
     skill: dict[str, Any] | str,
     *,

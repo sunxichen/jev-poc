@@ -6,8 +6,12 @@
            meta.json  CHANGELOG.md  versions/v<N>/（该版本的前四个文件）
 
 顶层四个文件是当前版本；`versions/v<N>/` 是每个版本入库时的不可变快照（含当前版本）。
-`meta.json` 由程序维护技能状态、当前版本号和使用统计。技能库根目录是一个独立的
-git 仓库（ADR-0008），每次入库、记录使用、停用都自动提交。
+`meta.json` 由程序维护技能状态、当前版本号、使用统计和版本时间线。技能库根目录是一个
+独立的 git 仓库（ADR-0008），每次入库、升级、升级被拒、记录使用、停用都自动提交。
+
+升级（DESIGN 9.3）：调用方先完成验证（棘轮由调用方的验证结果决定），通过时用 `upgrade`
+写入 v<N+1> 并让它成为当前版本，旧版本留在 `versions/` 里；没通过时用 `reject_upgrade`
+只在 CHANGELOG 和时间线里记一笔，当前版本不变。
 
 使用统计（DESIGN 8.5）：`matched` 是被快通道选中（D1 胜出且 D2 全部通过）的次数；
 `succeeded` / `exec_error` / `verify_failed` 是技能脚本执行后的三种结局。最近
@@ -24,6 +28,12 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, Literal
 
+from habit_agent.library.evolution import (
+    HistoryEntry,
+    UpgradeOperation,
+    VersionDiff,
+    diff_versions,
+)
 from habit_agent.library.git import Commit, LibraryRepo
 from habit_agent.library.skill import (
     CASES_FILE,
@@ -51,6 +61,9 @@ DEFAULT_DISABLE_FAILURE_RATE = 0.3
 UseOutcome = Literal["succeeded", "exec_error", "verify_failed", "param_failed"]
 """一次被选中后的结局。param_failed：参数填充失败、脚本没有执行，只计入 matched。"""
 _EXECUTED: tuple[UseOutcome, ...] = ("succeeded", "exec_error", "verify_failed")
+_OPERATION_TITLES: dict[str, str] = {"distill": "归纳", "repair": "修复", "merge": "合并"}
+_CHANGELOG_ERRORS = 5
+_CHANGELOG_ERROR_CHARS = 300
 
 
 class SkillExistsError(ValueError):
@@ -122,6 +135,7 @@ class SkillLibrary:
         source_trace: str,
         notes: Sequence[str] = (),
         review_reason: str | None = None,
+        at: str | None = None,
     ) -> tuple[SkillVersion, Commit]:
         """以 v1 入库一个新技能，并提交到技能库仓库。
 
@@ -135,15 +149,16 @@ class SkillLibrary:
             raise SkillExistsError(f"技能已存在：{content.name}")
 
         full = len(self.active_names()) >= self._max_active
-        skill = SkillVersion(
-            **{item.name: getattr(content, item.name) for item in fields(SkillContent)},
-            version=1,
-            status="candidate" if full else "active",
-            source_traces=(source_trace,),
-        )
+        status: SkillStatus = "candidate" if full else "active"
+        skill = _version_of(content, content.name, 1, status, (source_trace,))
         self._write_version_files(skill_dir, skill)
         self._write_version_files(skill_dir / VERSIONS_DIR / "v1", skill)
-        self._write_meta(skill_dir, _new_meta(skill.status, skill.version, review_reason))
+        meta = _new_meta(skill.status, skill.version, review_reason)
+        entry = HistoryEntry(
+            "admitted", 1, operation="distill", source_trace=source_trace, at=at, summary="归纳入库"
+        )
+        meta["history"] = [entry.to_dict()]
+        self._write_meta(skill_dir, meta)
         changelog = [
             "# CHANGELOG",
             "",
@@ -158,6 +173,117 @@ class SkillLibrary:
         (skill_dir / CHANGELOG_FILE).write_text("\n".join(changelog), encoding="utf-8")
         commit = self._repo.commit_all(f"admit {skill.name} v1 (from {source_trace})")
         return skill, commit
+
+    def upgrade(
+        self,
+        name: str,
+        content: SkillContent,
+        *,
+        operation: UpgradeOperation,
+        source_trace: str,
+        summary: str,
+        notes: Sequence[str] = (),
+        at: str | None = None,
+    ) -> tuple[SkillVersion, Commit]:
+        """把已经通过验证的新内容写成 v<N+1>，成为当前版本，并提交。
+
+        停用的技能升级后重新启用（启用技能已满时为 candidate）；最近执行结局的窗口清空，
+        新版本的停用规则从头计算，累计的使用次数保留。
+        """
+        skill_dir = self._skill_dir(name)
+        meta = self.meta(name)
+        old = self.get(name)
+        version = int(meta["current_version"]) + 1
+        if (skill_dir / VERSIONS_DIR / f"v{version}").exists():
+            raise SkillExistsError(f"技能 {name} 已有版本 v{version}")
+        status: SkillStatus = meta["status"]
+        reactivated = status == "disabled"
+        if reactivated:
+            status = "active" if len(self.active_names()) < self._max_active else "candidate"
+        traces = old.source_traces + (() if source_trace in old.source_traces else (source_trace,))
+        skill = _version_of(content, name, version, status, traces)
+        self._write_version_files(skill_dir, skill)
+        self._write_version_files(skill_dir / VERSIONS_DIR / f"v{version}", skill)
+
+        meta["current_version"] = version
+        meta["status"] = status
+        meta.pop("disabled_reason", None)
+        meta["stats"]["recent"] = []
+        entry = HistoryEntry(
+            "upgraded",
+            version,
+            operation=operation,
+            source_trace=source_trace,
+            at=at,
+            summary=summary,
+        )
+        meta["history"] = [*self._history_dicts(name, meta), entry.to_dict()]
+        self._write_meta(skill_dir, meta)
+        title = _OPERATION_TITLES[operation]
+        lines = [
+            f"## v{version} · {title}" + (f" · {at}" if at else ""),
+            "",
+            f"- 来源轨迹：{source_trace}",
+            f"- 改动：{summary}",
+            *(f"- {note}" for note in notes),
+            *([f"- 停用后修复，重新启用为 {status}"] if reactivated else []),
+        ]
+        self._append_changelog(skill_dir, lines)
+        commit = self._repo.commit_all(
+            f"upgrade {name} v{version} ({operation} from {source_trace})"
+        )
+        return skill, commit
+
+    def reject_upgrade(
+        self,
+        name: str,
+        *,
+        operation: UpgradeOperation,
+        source_trace: str,
+        errors: Sequence[str],
+        at: str | None = None,
+    ) -> Commit:
+        """新版本没有通过验证：当前版本不变（棘轮），只在 CHANGELOG 和时间线里记录，并提交。"""
+        skill_dir = self._skill_dir(name)
+        meta = self.meta(name)
+        version = int(meta["current_version"])
+        summary = f"新版本没有通过验证，保持 v{version} 不变"
+        entry = HistoryEntry(
+            "rejected",
+            version,
+            operation=operation,
+            source_trace=source_trace,
+            at=at,
+            summary=summary,
+            errors=tuple(errors),
+        )
+        meta["history"] = [*self._history_dicts(name, meta), entry.to_dict()]
+        self._write_meta(skill_dir, meta)
+        shown = [error[:_CHANGELOG_ERROR_CHARS] for error in errors[:_CHANGELOG_ERRORS]]
+        lines = [
+            f"## {_OPERATION_TITLES[operation]}未通过" + (f" · {at}" if at else ""),
+            "",
+            f"- 来源轨迹：{source_trace}",
+            f"- {summary}（棘轮）",
+            *(f"- 原因：{error}" for error in shown),
+        ]
+        self._append_changelog(skill_dir, lines)
+        return self._repo.commit_all(
+            f"keep {name} v{version} ({operation} from {source_trace} failed verification)"
+        )
+
+    def history(self, name: str) -> list[HistoryEntry]:
+        """版本时间线：入库、每次升级、被棘轮拦下的升级和停用，按发生顺序。"""
+        return [HistoryEntry.from_dict(item) for item in self._history_dicts(name, self.meta(name))]
+
+    def diff(self, name: str, from_version: int, to_version: int) -> VersionDiff:
+        """两个版本快照之间的 unified diff（SKILL.md、参数定义、技能脚本、回归用例）。"""
+        versions_dir = self._skill_dir(name) / VERSIONS_DIR
+        dirs = [versions_dir / f"v{v}" for v in (from_version, to_version)]
+        for version, directory in zip((from_version, to_version), dirs, strict=True):
+            if not directory.is_dir():
+                raise KeyError(f"技能 {name} 没有版本 v{version}")
+        return diff_versions(name, dirs[0], dirs[1], from_version, to_version)
 
     def get(self, name: str) -> SkillVersion:
         """技能的当前版本。"""
@@ -211,6 +337,8 @@ class SkillLibrary:
                 f"失败率超过 {self._disable_failure_rate:.0%}"
             )
             meta["disabled_reason"] = reason
+            entry = HistoryEntry("disabled", int(meta["current_version"]), at=at, summary=reason)
+            meta["history"] = [*self._history_dicts(name, meta), entry.to_dict()]
             with (skill_dir / CHANGELOG_FILE).open("a", encoding="utf-8") as changelog:
                 changelog.write(f"\n## 停用 · {at}\n\n- {reason}\n")
             message = f"disable {name} ({failures}/{self._disable_window} recent runs failed)"
@@ -233,6 +361,21 @@ class SkillLibrary:
         if not (skill_dir / SKILL_FILE).is_file():
             raise KeyError(f"技能库中没有技能：{name}")
         return skill_dir
+
+    def _history_dicts(self, name: str, meta: dict[str, Any]) -> list[dict[str, Any]]:
+        history = meta.get("history")
+        if history is not None:
+            return list(history)
+        # 08 之前入库的技能没有时间线：按 v1 的来源轨迹补一条入库记录
+        first = self.read_version(name, 1)
+        trace = first.source_traces[0] if first.source_traces else None
+        entry = HistoryEntry("admitted", 1, operation="distill", source_trace=trace)
+        return [entry.to_dict()]
+
+    @staticmethod
+    def _append_changelog(skill_dir: Path, lines: Sequence[str]) -> None:
+        with (skill_dir / CHANGELOG_FILE).open("a", encoding="utf-8") as changelog:
+            changelog.write("\n" + "\n".join(lines) + "\n")
 
     @staticmethod
     def _write_version_files(directory: Path, skill: SkillVersion) -> None:
@@ -268,6 +411,18 @@ class SkillLibrary:
         (skill_dir / META_FILE).write_text(
             json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
+
+
+def _version_of(
+    content: SkillContent,
+    name: str,
+    version: int,
+    status: SkillStatus,
+    source_traces: tuple[str, ...],
+) -> SkillVersion:
+    values = {item.name: getattr(content, item.name) for item in fields(SkillContent)}
+    values["name"] = name
+    return SkillVersion(**values, version=version, status=status, source_traces=source_traces)
 
 
 def _new_meta(status: SkillStatus, version: int, review_reason: str | None) -> dict[str, Any]:

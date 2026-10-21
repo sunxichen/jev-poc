@@ -1,7 +1,7 @@
 """场景插件接口。
 
-每个场景提供请求模板、参数采样器、参考解法、检查器、mock 工具和事实提供器；
-环境变化操作由后续 ticket 加入同一接口。场景实例持有自己的 mock 数据。
+每个场景提供请求模板、参数采样器、参考解法、检查器、mock 工具、事实提供器和
+环境变化操作。场景实例持有自己的 mock 数据。
 """
 
 from __future__ import annotations
@@ -39,6 +39,17 @@ class CheckResult:
         return "pass" if self.passed else "fail"
 
 
+@dataclass(frozen=True)
+class EnvChange:
+    """场景的一个环境变化操作（比如字段改名），用来演示和评测技能的修复。"""
+
+    id: str
+    title: str
+    """中文，界面上显示的按钮文字。"""
+    description: str
+    applied: bool
+
+
 class Scenario(Protocol):
     @property
     def id(self) -> str: ...
@@ -60,6 +71,17 @@ class Scenario(Protocol):
         """事实提供器（ADR-0006）：只读，为一条请求产出环境事实（英文自然语言）。
 
         日期和数字的比较在这里由代码完成，结论交给 D2，Jev 不自己比较。
+        """
+        ...
+
+    def env_changes(self) -> list[EnvChange]:
+        """这个场景支持的环境变化操作，以及它们是否已经执行。"""
+        ...
+
+    def apply_env_change(self, change_id: str) -> EnvChange:
+        """执行一个环境变化操作。已经执行过时不再改动；未知的 id 抛 KeyError。
+
+        参考解法和检查器在变化后的环境里照常工作（期望值按新环境计算）。
         """
         ...
 

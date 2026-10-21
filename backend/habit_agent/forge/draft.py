@@ -34,7 +34,7 @@ class SkillDraft:
 
 
 def parse_draft(content: str | None) -> tuple[SkillDraft | None, list[str]]:
-    data, error = _load_json_object(content or "")
+    data, error = load_json_object(content or "")
     if data is None:
         return None, [error]
 
@@ -43,16 +43,16 @@ def parse_draft(content: str | None) -> tuple[SkillDraft | None, list[str]]:
     if not isinstance(name, str) or not SKILL_NAME_PATTERN.fullmatch(name):
         errors.append("name 必须是 3–64 位、小写字母开头、只含小写字母数字下划线的字符串")
     for key in ("description", "script"):
-        if not _non_empty_str(data.get(key)):
+        if not non_empty_str(data.get(key)):
             errors.append(f"{key} 必须是非空字符串")
     for key in ("when_to_use", "not_for"):
         value = data.get(key)
-        if not _non_empty_str(value):
+        if not non_empty_str(value):
             errors.append(f"{key} 必须是非空的英文字符串")
         elif not is_mostly_english(value):
             errors.append(f"{key} 必须用英文书写（ADR-0003）")
     preconditions = data.get("preconditions")
-    if not isinstance(preconditions, list) or not all(_non_empty_str(p) for p in preconditions):
+    if not isinstance(preconditions, list) or not all(non_empty_str(p) for p in preconditions):
         errors.append("preconditions 必须是英文是非问题组成的列表")
         preconditions = []
     else:
@@ -148,7 +148,8 @@ def is_mostly_english(text: str) -> bool:
     return latin > 0 and cjk <= 0.3 * (latin + cjk)
 
 
-def _load_json_object(content: str) -> tuple[dict[str, Any] | None, str]:
+def load_json_object(content: str) -> tuple[dict[str, Any] | None, str]:
+    """模型输出里的 JSON 对象（允许 ```json 代码块或前后有杂文）；失败时返回原因。"""
     text = content.strip()
     fenced = _FENCED.search(text)
     if fenced:
@@ -174,5 +175,5 @@ def _type_matches(value: Any, type_name: Any) -> bool:
     return isinstance(value, expected)
 
 
-def _non_empty_str(value: Any) -> TypeGuard[str]:
+def non_empty_str(value: Any) -> TypeGuard[str]:
     return isinstance(value, str) and bool(value.strip())

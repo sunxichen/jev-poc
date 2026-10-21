@@ -3,7 +3,8 @@
 对外只有 `handle`。内部按 Harness 的三个挂载点组织：请求前（快通道）、工具返回后
 （入口裁剪，17）、任务结束后（技能工坊）。技能库有启用技能时先走快通道；命中就直接
 返回，回退时慢通道用新的 Tool SDK 宿主和新的轨迹从头执行。检查器判 pass 的慢通道
-轨迹交给技能工坊归纳；工坊同步运行，`handle` 在它完成后才返回（ADR-0005）。
+轨迹交给技能工坊：快通道以 exec_error / verify_failed 回退时修复那个技能，否则归纳；
+工坊同步运行，`handle` 在它完成后才返回（ADR-0005）。
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from habit_agent.decision import DecisionClient, WallClock, utc_now
 from habit_agent.events import EventBus, EventType
 from habit_agent.executor import SkillExecutor
 from habit_agent.fast_path import FallbackReason, FastPath, FastPathReport
-from habit_agent.forge import ForgeReport, SkillForge
+from habit_agent.forge import ForgeReport, SkillFailure, SkillForge
 from habit_agent.library import SkillLibrary
 from habit_agent.llm import LLMClient
 from habit_agent.metering import Clock, Meter, PerRequestCost, default_clock, elapsed_ms
@@ -107,6 +108,7 @@ class HabitAgent:
             decisions=decisions,
             max_retries=config.forge_max_retries,
             clock=clock,
+            now=now,
         )
         self._request_count = 0
 
@@ -162,6 +164,20 @@ class HabitAgent:
 
         if result.check is not None and result.check.passed:
             assert request.scenario is not None and request.truth is not None
+            failure = SkillFailure.from_fast_path(fast) if fast is not None else None
+            if failure is not None:
+                assert fast is not None and fast.skill is not None
+                forge = self._forge.repair(
+                    skill_name=fast.skill,
+                    failure=failure,
+                    request_text=request.text,
+                    scenario_id=request.scenario,
+                    truth=request.truth,
+                    trace=recorder.trace,
+                    emit=emit,
+                    facts=facts,
+                )
+                return replace(result, forge=forge)
             forge = self._forge.distill(
                 request_text=request.text,
                 scenario_id=request.scenario,

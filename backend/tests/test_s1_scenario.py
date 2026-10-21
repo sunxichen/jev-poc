@@ -10,7 +10,14 @@ from typing import Any
 import pytest
 
 from habit_agent.scenarios import Outcome
-from habit_agent.scenarios.s1_report import METRICS, OUTPUT_FORMATS, Order, S1Scenario
+from habit_agent.scenarios.s1_report import (
+    METRICS,
+    OUTPUT_FORMATS,
+    RENAME_AMOUNT,
+    Order,
+    S1Scenario,
+)
+from habit_agent.tools_sdk import ToolError
 
 
 def _table(value: Any) -> Outcome:
@@ -123,6 +130,43 @@ def test_sampler_and_templates_are_reproducible_and_valid(s1: S1Scenario) -> Non
         assert params["dept"] in text
         assert params["metric"] in text
         assert f"{int(params['month'][-2:])}月" in text
+
+
+def _tool(s1: S1Scenario, name: str) -> Any:
+    return next(tool for tool in s1.tools() if tool.name == name).func
+
+
+def test_amount_rename_changes_the_environment(s1: S1Scenario) -> None:
+    params = {"dept": "华东", "month": "2026-09", "metric": "销售额", "output_format": "表格"}
+    before = s1.reference_solution(params)
+    [change] = s1.env_changes()
+    assert (change.id, change.applied) == (RENAME_AMOUNT, False)
+
+    applied = s1.apply_env_change(RENAME_AMOUNT)
+
+    assert applied.applied and s1.env_changes() == [applied]
+    query = _tool(s1, "query_sql")
+    with pytest.raises(ToolError, match="amount"):
+        query(sql="SELECT SUM(amount) FROM orders")
+    assert query(sql="SELECT COUNT(total_amount) FROM orders")["rows"][0][0] > 0
+    columns = _tool(s1, "describe_table")(table="orders")["columns"]
+    docs = {column["name"]: column["description"] for column in columns}
+    assert "amount" not in docs and docs["total_amount"] == "订单金额（元）"
+    definition = query(sql="SELECT definition FROM metric_definitions WHERE metric = '销售额'")
+    assert "total_amount" in definition["rows"][0][0]
+    # 数据本身没变：参考解法按新列名计算，得到同样的数值
+    assert s1.reference_solution(params) == before
+    assert s1.check(params, before).passed
+
+
+def test_env_change_is_idempotent_and_unknown_ids_are_refused(tiny_s1: S1Scenario) -> None:
+    tiny_s1.apply_env_change(RENAME_AMOUNT)
+    tiny_s1.apply_env_change(RENAME_AMOUNT)
+
+    params = {"dept": "华东", "month": "2026-09", "metric": "销售额", "output_format": "表格"}
+    assert tiny_s1.check(params, _table(350.50)).passed
+    with pytest.raises(KeyError, match="drop_orders"):
+        tiny_s1.apply_env_change("drop_orders")
 
 
 def test_query_tool_is_read_only(s1: S1Scenario) -> None:

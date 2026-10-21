@@ -19,6 +19,7 @@ from habit_agent.agent import Request, RequestResult
 from habit_agent.decision import Question
 from habit_agent.fast_path import NO_MATCH
 from habit_agent.library import SkillLibrary
+from habit_agent.settings import AgentConfig
 from tests.conftest import HarnessFactory
 from tests.support.fake_decisions import (
     AnswerSpec,
@@ -62,6 +63,11 @@ COLD_START: list[DecisionStep] = [{"D5": noul(0.9)}]
 """第一条请求只问 D5（技能库为空，不进快通道，也不问 D6）。"""
 SKIP_FORGE: list[DecisionStep] = [{"D5": noul(0.9)}, {"D6": choice("discard", 0.9)}]
 """回退后慢通道成功，技能工坊判为与已有技能重复，不再生成。"""
+REPAIRS = ("exec_error", "verify_failed")
+"""这两种回退之后，慢通道成功会触发修复（不问 D5 / D6）。"""
+NO_RETRY = AgentConfig(forge_max_retries=0)
+FAILED_REPAIR = forge_reply("{}")
+"""修复时技能工坊给出无效回复：配合 NO_RETRY，棘轮保持当前版本。"""
 
 
 def learned(
@@ -313,11 +319,13 @@ def test_fallback_reason_and_slow_path_from_scratch(
     harness_factory: HarnessFactory, reason: str
 ) -> None:
     fast_decisions, fast_llm, overrides, stats = FALLBACK_CASES[reason]
+    repairs = reason in REPAIRS
     harness = learned(
         harness_factory,
-        [*fast_llm, *s1_cold_start_script(SECOND)],
-        [*fast_decisions, *SKIP_FORGE],
+        [*fast_llm, *s1_cold_start_script(SECOND), *([FAILED_REPAIR] if repairs else [])],
+        [*fast_decisions, *([] if repairs else SKIP_FORGE)],
         skill=s1_skill(FIRST, **(overrides or {})),
+        config=NO_RETRY,
     )
 
     result = harness.agent.handle(SECOND_REQUEST)
@@ -333,12 +341,14 @@ def test_fallback_reason_and_slow_path_from_scratch(
     assert result.fast is not None
     assert result.trace.trace_id != result.fast.trace_id
     assert [e["type"] for e in result.trace.events].count("llm_call") == S1_COLD_START_STEPS
-    slow_first = harness.llm.requests[-S1_COLD_START_STEPS]
+    slow_first = harness.llm.requests[-S1_COLD_START_STEPS - (1 if repairs else 0)]
     assert [m.role for m in slow_first.messages] == ["system", "user"]
     assert [artifact["kind"] for artifact in result.outcome.artifacts] == ["chart"]
     fast_trace = harness.traces.load(result.fast.trace_id)
     assert fast_trace.events[-1]["content"]["fallback_reason"] == reason
-    assert result.forge is not None and result.forge.outcome == "discarded"
+    assert result.forge is not None
+    expected = ("repair", "rejected") if repairs else ("distill", "discarded")
+    assert (result.forge.operation, result.forge.outcome) == expected
     full = {"matched": 0, "succeeded": 0, "exec_error": 0, "verify_failed": 0, **stats}
     meta_stats = harness.library.meta(SKILL)["stats"]
     assert {key: meta_stats[key] for key in full} == full
@@ -348,9 +358,10 @@ def test_fallback_reason_and_slow_path_from_scratch(
 def test_exec_error_detail_carries_the_exception(harness_factory: HarnessFactory) -> None:
     harness = learned(
         harness_factory,
-        s1_cold_start_script(SECOND),
-        [match(SKILL), enums(SECOND), *SKIP_FORGE],
+        [*s1_cold_start_script(SECOND), FAILED_REPAIR],
+        [match(SKILL), enums(SECOND)],
         skill=s1_skill(FIRST, script=narrow_script("华东")),
+        config=NO_RETRY,
     )
 
     result = harness.agent.handle(SECOND_REQUEST)
@@ -402,11 +413,12 @@ def test_month_without_data_fails_the_precondition(harness_factory: HarnessFacto
 def test_skill_is_disabled_after_too_many_recent_failures(
     harness_factory: HarnessFactory,
 ) -> None:
-    failing = [match(SKILL), enums(SECOND), verified(0.2), {"D5": noul(0.2)}]
+    failing = [match(SKILL), enums(SECOND), verified(0.2)]
     harness = learned(
         harness_factory,
-        s1_cold_start_script(SECOND) * 5,
+        [*s1_cold_start_script(SECOND), FAILED_REPAIR] * 4 + s1_cold_start_script(SECOND),
         failing * 4 + [{"D5": noul(0.2)}],
+        config=NO_RETRY,
     )
 
     statuses = []
@@ -419,7 +431,11 @@ def test_skill_is_disabled_after_too_many_recent_failures(
     assert (disabled["skill_status"], disabled["skill_disabled"]) == ("disabled", True)
     meta = harness.library.meta(SKILL)
     assert meta["stats"]["recent"] == ["verify_failed"] * 4
-    assert git_log(harness.library.root)[0] == f"disable {SKILL} (4/10 recent runs failed)"
+    # 停用之后，这次请求的修复没有通过验证，技能保持停用
+    assert git_log(harness.library.root)[:2] == [
+        f"keep {SKILL} v1 (repair from {result.trace.trace_id} failed verification)",
+        f"disable {SKILL} (4/10 recent runs failed)",
+    ]
     changelog = (harness.library.root / SKILL / "CHANGELOG.md").read_text("utf-8")
     assert "停用" in changelog
 
@@ -434,12 +450,13 @@ def test_skill_is_disabled_after_too_many_recent_failures(
 
 
 def test_successes_keep_the_failure_rate_under_the_rule(harness_factory: HarnessFactory) -> None:
-    fail = [match(SKILL), enums(SECOND), verified(0.2), {"D5": noul(0.2)}]
+    fail = [match(SKILL), enums(SECOND), verified(0.2)]
     hit = [match(SKILL), enums(SECOND), verified()]
     harness = learned(
         harness_factory,
-        s1_cold_start_script(SECOND) * 3,
+        [*s1_cold_start_script(SECOND), FAILED_REPAIR] * 3,
         fail * 3 + hit,
+        config=NO_RETRY,
     )
 
     for _ in range(4):

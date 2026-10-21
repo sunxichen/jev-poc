@@ -7,6 +7,8 @@
   # 冷启动 → 命中：两条请求，--truth 按顺序与请求一一对应
   uv run habit-agent run "统计华东区9月的销售额，做成表格" "请把华南部门8月的订单数整理成图表" \\
       --truth '{...}' --truth '{...}'
+  # 修复回合：第 2 条请求之前把 orders.amount 改名为 total_amount
+  uv run habit-agent run "<请求1>" "<请求2>" "<请求3>" --truth ... --env-change rename_amount@2
 """
 
 from __future__ import annotations
@@ -55,6 +57,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--count", type=int, default=1, help="--sample 生成的请求条数")
     run.add_argument("--workdir", type=Path, help="运行目录（默认 runtime/cli）")
     run.add_argument("--quiet", action="store_true", help="不打印逐步过程")
+    run.add_argument(
+        "--env-change",
+        action="append",
+        default=[],
+        metavar="ID@N",
+        help="在第 N 条请求之前执行 --scenario 场景的环境变化操作 ID（如 rename_amount@2）",
+    )
     args = parser.parse_args(argv)
 
     settings = Settings()
@@ -74,6 +83,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         requests = list(zip(args.text, truths, strict=True))
     else:
         parser.error("需要请求原文，或使用 --sample")
+    env_changes: dict[int, list[str]] = {}
+    for item in args.env_change:
+        change_id, _, position = item.rpartition("@")
+        if not change_id or not position.isdigit():
+            parser.error(f"--env-change 的格式是 ID@N：{item}")
+        env_changes.setdefault(int(position), []).append(change_id)
 
     try:
         llm = DeepSeekClient.from_settings(settings)
@@ -90,9 +105,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     events = EventBus()
     if not args.quiet:
         events.subscribe(_print_event)
+    scenarios = ScenarioSet([s1])
     agent = HabitAgent(
         llm=llm,
-        scenarios=ScenarioSet([s1]),
+        scenarios=scenarios,
         library=SkillLibrary(workdir / "skills"),
         traces=TraceStore(workdir / "traces"),
         events=events,
@@ -104,6 +120,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         for index, (text, truth) in enumerate(requests, start=1):
             if len(requests) > 1:
                 print(f"\n========== 第 {index} 条请求 ==========")
+            for change_id in env_changes.get(index, []):
+                change = scenarios.get(args.scenario).apply_env_change(change_id)
+                print(f"[环境变化] {change.title}：{change.description}")
             print(f"请求：{text}")
             if truth is not None:
                 print(f"真实参数：{json.dumps(truth, ensure_ascii=False)}")
@@ -160,7 +179,10 @@ def _print_event(event: Event) -> None:
         disabled = "（技能已停用）" if data["skill_disabled"] else ""
         print(f"[快通道] 回退：{data['reason']} · {data['detail'][:300]}{disabled}")
     elif event.type == "forge_started":
-        print(f"[技能工坊] 开始处理 {data['trace_id']}")
+        if data["operation"] == "repair":
+            print(f"[技能工坊] 开始修复 {data['skill']}（依据 {data['trace_id']}）")
+        else:
+            print(f"[技能工坊] 开始处理 {data['trace_id']}")
     elif event.type == "decision_made":
         probs = " · ".join(f"{label} {p:.2f}" for label, p in data["probs"].items())
         verdict = "通过" if data["passed"] else "未通过"
@@ -178,12 +200,28 @@ def _print_event(event: Event) -> None:
                 f"（{data['model']} · 输入 {data['input_tokens']} · 输出 {data['output_tokens']}"
                 f" · {data['latency_ms']} ms）"
             )
+        if data["stage"] == "regression":
+            detail = f"（{data['passed']}/{data['total']} 条用例通过）"
         status = "通过" if data["ok"] else "未通过：" + "；".join(data["errors"])[:300]
         print(f"    第 {data['attempt']} 次 · {stage}：{status}{detail}")
     elif event.type == "skill_admitted":
         print(f"[技能工坊] 新技能 {data['name']} v{data['version']} 已入库（{data['status']}）")
+    elif event.type == "skill_upgraded":
+        operation = _UPGRADES[data["operation"]]
+        print(
+            f"[技能工坊] {operation}：{data['name']} v{data['from_version']} → v{data['version']}"
+            f"（{data['cases']} 条回归用例全部通过）· {data['change_summary']}"
+        )
+        if data["pitfall"]:
+            print(f"    已知坑：{data['pitfall']}")
     elif event.type == "skill_rejected":
-        print(f"[技能工坊] {data['attempts']} 次尝试都没有通过验证，已丢弃")
+        if data["operation"] == "distill":
+            print(f"[技能工坊] {data['attempts']} 次尝试都没有通过验证，已丢弃")
+        else:
+            print(
+                f"[技能工坊] {_UPGRADES[data['operation']]}：{data['attempts']} 次尝试都没有通过"
+                f"回归验证，保持 {data['name']} v{data['kept_version']}（棘轮）"
+            )
     elif event.type == "forge_finished" and data["outcome"] in _GATE_OUTCOMES:
         target = f" {data['merge_target']}" if data.get("merge_target") else ""
         print(f"[技能工坊] {_GATE_OUTCOMES[data['outcome']]}{target}")
@@ -194,8 +232,9 @@ _FILL_SOURCES = {"rule": "规则解析", "jev_choice": "Jev 选择", "llm": "模
 _GATE_OUTCOMES = {
     "not_worth": "D5：不值得归纳，只记录",
     "discarded": "D6：丢弃",
-    "merge_pending": "D6：合并到已有技能（意图已记录，合并由后续版本实现）",
 }
+
+_UPGRADES = {"repair": "修复", "merge": "合并"}
 
 _FORGE_STAGES = {
     "decide": "决策",
@@ -203,6 +242,7 @@ _FORGE_STAGES = {
     "validate": "校验草稿",
     "ast_check": "AST 检查",
     "replay": "重放验证",
+    "regression": "回归验证",
 }
 
 

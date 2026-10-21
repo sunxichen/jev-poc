@@ -19,7 +19,7 @@ META_FILE = "meta.json"
 CHANGELOG_FILE = "CHANGELOG.md"
 VERSIONS_DIR = "versions"
 
-_NO_PITFALLS = "（暂无）"
+NO_PITFALLS = "（暂无）"
 
 
 @dataclass(frozen=True)
@@ -70,7 +70,7 @@ class SkillContent:
     params_schema: dict[str, Any]
     script: str
     cases: tuple[RegressionCase, ...]
-    pitfalls: str = _NO_PITFALLS
+    pitfalls: str = NO_PITFALLS
     """SKILL.md「已知坑」一节，由修复沉淀。"""
 
 
@@ -104,7 +104,7 @@ def render_skill_md(skill: SkillVersion) -> str:
         "",
         "## 已知坑",
         "",
-        skill.pitfalls.strip() or _NO_PITFALLS,
+        skill.pitfalls.strip() or NO_PITFALLS,
         "",
     ]
     return "\n".join(lines)

@@ -11,14 +11,17 @@ from pathlib import Path
 from typing import Any
 
 from habit_agent.rules import parse_months
-from habit_agent.scenarios.base import CheckResult, Outcome, Params
+from habit_agent.scenarios.base import CheckResult, EnvChange, Outcome, Params
 from habit_agent.scenarios.s1_report.data import (
+    AMOUNT_COLUMN,
     COMPLETED,
     METRICS,
     OUTPUT_FORMATS,
+    RENAMED_AMOUNT_COLUMN,
     Order,
     build_database,
     generate_orders,
+    rename_amount_column,
 )
 from habit_agent.scenarios.s1_report.tools import S1Tools
 from habit_agent.tools_sdk import Tool
@@ -26,6 +29,13 @@ from habit_agent.tools_sdk import Tool
 DEFAULT_SEED = 20261021
 
 _FORMAT_KIND = {"表格": "table", "图表": "chart"}
+
+RENAME_AMOUNT = "rename_amount"
+_RENAME_AMOUNT_TITLE = "把订单表的 amount 字段改名为 total_amount"
+_RENAME_AMOUNT_DESCRIPTION = (
+    "orders 表的金额字段 amount 改名为 total_amount，指标口径同步更新；数据本身不变。"
+    "按旧字段名查询的技能脚本会报错。"
+)
 
 _TEMPLATES: tuple[str, ...] = (
     "统计{full_name}{month_cn}的{metric}，做成{output_format}",
@@ -174,9 +184,31 @@ class S1Scenario:
             return f"The request mentions exactly one department: {mentioned[0]}."
         return f"The request mentions {len(mentioned)} departments: {', '.join(mentioned)}."
 
+    def env_changes(self) -> list[EnvChange]:
+        return [
+            EnvChange(
+                id=RENAME_AMOUNT,
+                title=_RENAME_AMOUNT_TITLE,
+                description=_RENAME_AMOUNT_DESCRIPTION,
+                applied=self._amount_column() == RENAMED_AMOUNT_COLUMN,
+            )
+        ]
+
+    def apply_env_change(self, change_id: str) -> EnvChange:
+        if change_id != RENAME_AMOUNT:
+            raise KeyError(f"S1 没有环境变化操作：{change_id}")
+        if self._amount_column() != RENAMED_AMOUNT_COLUMN:
+            rename_amount_column(self._db_path)
+        [change] = self.env_changes()
+        return change
+
+    def _amount_column(self) -> str:
+        columns = [row[1] for row in self._query('PRAGMA table_info("orders")')]
+        return RENAMED_AMOUNT_COLUMN if RENAMED_AMOUNT_COLUMN in columns else AMOUNT_COLUMN
+
     def _metric_value(self, dept: str, month: str, metric: str) -> float | int:
         sql = (
-            "SELECT COALESCE(SUM(amount), 0), COUNT(*) FROM orders "
+            f"SELECT COALESCE(SUM({self._amount_column()}), 0), COUNT(*) FROM orders "
             "WHERE dept = ? AND substr(order_date, 1, 7) = ? AND status = ?"
         )
         total, count = self._query(sql, (dept, month, COMPLETED))[0]

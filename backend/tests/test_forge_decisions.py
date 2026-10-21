@@ -19,7 +19,7 @@ from tests.support.fake_llm import Step
 from tests.support.fast_path_steps import no_match
 from tests.support.harness import FIXED_NOW
 from tests.support.s1_scripts import s1_cold_start_script
-from tests.support.s1_skills import S1_SKILL_NAME, forge_reply, s1_skill
+from tests.support.s1_skills import S1_SKILL_NAME, forge_reply, s1_skill, upgrade_reply
 
 PARAMS: dict[str, Any] = {
     "dept": "华东",
@@ -217,27 +217,28 @@ def test_confident_new_skill_is_not_marked_for_review(harness_factory: HarnessFa
     assert harness.library.meta(S1_SKILL_NAME)["review"] == {"needed": False, "reason": None}
 
 
-def test_merge_records_the_intent_without_touching_the_library(
+def test_merge_upgrades_the_target_instead_of_creating_a_skill(
     harness_factory: HarnessFactory,
 ) -> None:
     merge = f"merge:{S1_SKILL_NAME}"
     harness = learned(
         harness_factory,
-        s1_cold_start_script(SECOND),
+        [*s1_cold_start_script(SECOND), upgrade_reply(s1_skill(SECOND), pitfall="")],
         [{"D5": noul(0.9)}, {"D6": choice(merge, 0.8)}],
     )
 
     result = harness.agent.handle(SECOND_REQUEST)
 
     assert result.forge is not None
-    assert result.forge.outcome == "merge_pending"
+    assert (result.forge.operation, result.forge.outcome) == ("merge", "upgraded")
     assert result.forge.merge_target == S1_SKILL_NAME
     assert harness.library.skill_names() == [S1_SKILL_NAME]
-    assert commit_count(harness.library.root) == 1
+    assert harness.library.get(S1_SKILL_NAME).version == 2
+    assert commit_count(harness.library.root) == 2
     assert harness.llm.remaining == 0
     finished = harness.events[-1]
     assert (finished.data["outcome"], finished.data["merge_target"]) == (
-        "merge_pending",
+        "upgraded",
         S1_SKILL_NAME,
     )
 

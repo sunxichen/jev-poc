@@ -21,18 +21,20 @@ from tests.support.fake_llm import (
 )
 
 _METRIC_SQL = {
-    "销售额": "ROUND(SUM(amount), 2)",
+    "销售额": "ROUND(SUM({amount}), 2)",
     "订单数": "COUNT(*)",
-    "客单价": "ROUND(ROUND(SUM(amount), 2) / COUNT(*), 2)",
+    "客单价": "ROUND(ROUND(SUM({amount}), 2) / COUNT(*), 2)",
 }
 
 S1_COLD_START_STEPS = 6
 """冷启动脚本的模型调用次数：列表、描述、查口径、查数、导出、回答。"""
 
 
-def s1_metric_sql(params: dict[str, Any]) -> str:
+def s1_metric_sql(params: dict[str, Any], *, amount_column: str = "amount") -> str:
+    """`amount_column`：环境变化（金额字段改名）之后传 total_amount。"""
+    metric = _METRIC_SQL[params["metric"]].format(amount=amount_column)
     return (
-        f"SELECT {_METRIC_SQL[params['metric']]} AS value FROM orders "
+        f"SELECT {metric} AS value FROM orders "
         f"WHERE dept = '{params['dept']}' AND substr(order_date, 1, 7) = '{params['month']}' "
         "AND status = '已完成'"
     )
@@ -44,8 +46,10 @@ def s1_cold_start_script(
     usages: Sequence[TokenUsage] | None = None,
     latencies_ms: Sequence[int] | None = None,
     value_override: float | None = None,
+    amount_column: str = "amount",
 ) -> list[Step]:
-    """完成一条 S1 请求的 6 步脚本。`value_override` 让模型导出错误的数值。"""
+    """完成一条 S1 请求的 6 步脚本。`value_override` 让模型导出错误的数值；
+    `amount_column` 是模型查表后用的金额字段名。"""
     usage = list(usages or [DEFAULT_USAGE] * S1_COLD_START_STEPS)
     latency = list(latencies_ms or [DEFAULT_LATENCY_MS] * S1_COLD_START_STEPS)
     assert len(usage) == len(latency) == S1_COLD_START_STEPS
@@ -94,7 +98,9 @@ def s1_cold_start_script(
             },
             **at(2),
         ),
-        call_tool("query_sql", {"sql": s1_metric_sql(params)}, **at(3)),
+        call_tool(
+            "query_sql", {"sql": s1_metric_sql(params, amount_column=amount_column)}, **at(3)
+        ),
         export,
         final,
     ]

@@ -26,15 +26,24 @@ DATA_MONTHS: tuple[int, ...] = tuple(range(1, 10))
 COMPLETED = "已完成"
 REFUNDED = "已退款"
 
-METRIC_DEFINITIONS: tuple[tuple[str, str], ...] = (
-    (
-        "销售额",
-        f"某部门某月状态为“{COMPLETED}”的订单 amount 之和，单位元，保留两位小数；"
-        "月份按 order_date 的年月计。",
-    ),
-    ("订单数", f"某部门某月状态为“{COMPLETED}”的订单笔数；月份按 order_date 的年月计。"),
-    ("客单价", "销售额 ÷ 订单数，单位元，保留两位小数。"),
-)
+AMOUNT_COLUMN = "amount"
+RENAMED_AMOUNT_COLUMN = "total_amount"
+"""环境变化（DESIGN 13.2）：orders.amount 改名为 total_amount。"""
+
+
+def metric_definitions(amount_column: str = AMOUNT_COLUMN) -> tuple[tuple[str, str], ...]:
+    return (
+        (
+            "销售额",
+            f"某部门某月状态为“{COMPLETED}”的订单 {amount_column} 之和，单位元，保留两位小数；"
+            "月份按 order_date 的年月计。",
+        ),
+        ("订单数", f"某部门某月状态为“{COMPLETED}”的订单笔数；月份按 order_date 的年月计。"),
+        ("客单价", "销售额 ÷ 订单数，单位元，保留两位小数。"),
+    )
+
+
+METRIC_DEFINITIONS = metric_definitions()
 
 TABLE_DOCS: dict[str, tuple[str, dict[str, str]]] = {
     "departments": (
@@ -52,7 +61,9 @@ TABLE_DOCS: dict[str, tuple[str, dict[str, str]]] = {
             "order_date": "下单日期，格式 YYYY-MM-DD",
             "dept": "所属部门简称",
             "customer_id": "客户编号",
-            "amount": "订单金额（元）",
+            AMOUNT_COLUMN: "订单金额（元）",
+            # 字段说明按列名查找，改名前后都有说明；describe_table 只列出表里实际存在的列
+            RENAMED_AMOUNT_COLUMN: "订单金额（元）",
             "status": f"订单状态：{COMPLETED} / {REFUNDED}",
         },
     ),
@@ -114,4 +125,17 @@ def build_database(path: Path, orders: Sequence[Order]) -> None:
         conn.executemany("INSERT INTO departments VALUES (?, ?, ?)", DEPARTMENTS)
         conn.executemany("INSERT INTO orders VALUES (?, ?, ?, ?, ?, ?)", orders)
         conn.executemany("INSERT INTO metric_definitions VALUES (?, ?)", METRIC_DEFINITIONS)
+    conn.close()
+
+
+def rename_amount_column(path: Path) -> None:
+    with sqlite3.connect(path) as conn:
+        conn.execute(f"ALTER TABLE orders RENAME COLUMN {AMOUNT_COLUMN} TO {RENAMED_AMOUNT_COLUMN}")
+        conn.executemany(
+            "UPDATE metric_definitions SET definition = ? WHERE metric = ?",
+            [
+                (definition, metric)
+                for metric, definition in metric_definitions(RENAMED_AMOUNT_COLUMN)
+            ],
+        )
     conn.close()

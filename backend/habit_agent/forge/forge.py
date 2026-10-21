@@ -1,4 +1,4 @@
-"""技能工坊：把慢通道的成功轨迹沉淀为技能（CONTEXT：归纳）。
+"""技能工坊：把慢通道的成功轨迹沉淀为技能（CONTEXT：归纳），以及修复、合并已有技能。
 
 同步运行（ADR-0005）：HabitAgent 在返回前等它处理完。每次尝试依次做：forge 模型生成
 技能草稿 → 校验草稿结构 → AST 白名单检查 → 沙箱重放验证（检查器判 pass）。失败时把
@@ -6,7 +6,7 @@
 不计入请求的单次成本。
 
 生成之前先问 D5（是否值得归纳）和 D6（新建 / 合并到 X / 丢弃），见 `gate.py`。D6 判为
-合并时只记录意图（outcome="merge_pending"），实际的合并与修复由 08 加入。
+合并到 X 时，和修复（`repair`）一样升级 X 的版本，见 `upgrade.py`。
 """
 
 from __future__ import annotations
@@ -16,18 +16,26 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Literal
 
-from habit_agent.decision import Decision, DecisionClient
+from habit_agent.decision import Decision, DecisionClient, WallClock, utc_now
 from habit_agent.events import EventType
 from habit_agent.executor import SkillExecutor, check_script
 from habit_agent.forge.draft import SkillDraft, parse_draft
 from habit_agent.forge.gate import GatePlan, plan_distill
 from habit_agent.forge.prompts import (
     distill_system_prompt,
+    final_content,
     render_distill_request,
     retry_message,
-    strip_paths,
 )
-from habit_agent.library import Commit, RegressionCase, SkillContent, SkillLibrary, SkillVersion
+from habit_agent.forge.upgrade import SkillFailure, SkillUpgrader
+from habit_agent.library import (
+    Commit,
+    RegressionCase,
+    SkillContent,
+    SkillLibrary,
+    SkillVersion,
+    UpgradeOperation,
+)
 from habit_agent.llm import ChatMessage, LLMClient, LLMError, ModelConfig
 from habit_agent.metering import Clock, Meter, PerRequestCost, default_clock, elapsed_ms
 from habit_agent.scenarios import Outcome, ScenarioSet
@@ -35,16 +43,16 @@ from habit_agent.tools_sdk import ToolHost
 from habit_agent.trace import Trace, TraceStore
 
 Emit = Callable[[EventType, dict[str, Any]], None]
-ForgeOperation = Literal["distill"]
-ForgeStage = Literal["decide", "generate", "validate", "ast_check", "replay"]
-ForgeOutcome = Literal["admitted", "rejected", "not_worth", "discarded", "merge_pending"]
-"""admitted / rejected：生成并验证后入库或丢弃；not_worth：D5 判为不值得归纳；
-discarded：D6 选了丢弃；merge_pending：D6 选了合并到已有技能（意图已记录，08 实现）。"""
+ForgeOperation = Literal["distill", "repair", "merge"]
+ForgeStage = Literal["decide", "generate", "validate", "ast_check", "replay", "regression"]
+ForgeOutcome = Literal["admitted", "upgraded", "rejected", "not_worth", "discarded"]
+"""admitted：归纳出的新技能入库；upgraded：修复或合并产出的新版本通过回归验证，成为当前
+版本；rejected：生成的技能（或新版本）没有通过验证——归纳时丢弃，升级时保持旧版本（棘轮）；
+not_worth：D5 判为不值得归纳；discarded：D6 选了丢弃。"""
 
 _GATE_OUTCOMES: dict[str, ForgeOutcome] = {
     "not_worth": "not_worth",
     "discard": "discarded",
-    "merge": "merge_pending",
 }
 
 _TRACEBACK_CHARS = 2000
@@ -77,6 +85,8 @@ class ForgeReport:
     """D6 选中"合并到 X"时的 X。"""
     review_reason: str | None = None
     """新建的技能为何待人工复核（D6 把握不足或决策后端不可用）。"""
+    previous_version: int | None = None
+    """升级（修复 / 合并）前的当前版本号。"""
 
 
 class SkillForge:
@@ -92,7 +102,19 @@ class SkillForge:
         decisions: DecisionClient,
         max_retries: int = 2,
         clock: Clock = default_clock,
+        now: WallClock = utc_now,
     ):
+        self._now = now
+        self._upgrader = SkillUpgrader(
+            llm=llm,
+            model=model,
+            library=library,
+            scenarios=scenarios,
+            read_blob=traces.read_blob,
+            replay=self._replay,
+            max_retries=max_retries,
+            now=now,
+        )
         self._decisions = decisions
         self._llm = llm
         self._model = model
@@ -143,6 +165,22 @@ class SkillForge:
                     "errors": list(plan.errors),
                 },
             )
+        if plan.action == "merge":
+            assert plan.merge_target is not None
+            return self._upgrade(
+                "merge",
+                plan.merge_target,
+                None,
+                request_text=request_text,
+                scenario_id=scenario_id,
+                truth=truth,
+                trace=trace,
+                emit=emit,
+                facts=facts,
+                meter=meter,
+                started=started,
+                decisions=plan.decisions,
+            )
         if plan.action != "distill":
             report = ForgeReport(
                 operation="distill",
@@ -157,6 +195,130 @@ class SkillForge:
         return self._generate(
             request_text, scenario_id, truth, trace, emit, plan, meter, started, facts
         )
+
+    def repair(
+        self,
+        *,
+        skill_name: str,
+        failure: SkillFailure,
+        request_text: str,
+        scenario_id: str,
+        truth: Mapping[str, Any],
+        trace: Trace,
+        emit: Emit,
+        facts: Sequence[str] = (),
+    ) -> ForgeReport:
+        """快通道里技能失败、慢通道随后成功完成同一请求时，修复这个技能（不问 D5、D6）。"""
+        started = self._clock()
+        emit(
+            "forge_started",
+            {"operation": "repair", "trace_id": trace.trace_id, "skill": skill_name},
+        )
+        return self._upgrade(
+            "repair",
+            skill_name,
+            failure,
+            request_text=request_text,
+            scenario_id=scenario_id,
+            truth=truth,
+            trace=trace,
+            emit=emit,
+            facts=facts,
+            meter=Meter(),
+            started=started,
+        )
+
+    def _upgrade(
+        self,
+        operation: UpgradeOperation,
+        skill_name: str,
+        failure: SkillFailure | None,
+        *,
+        request_text: str,
+        scenario_id: str,
+        truth: Mapping[str, Any],
+        trace: Trace,
+        emit: Emit,
+        facts: Sequence[str],
+        meter: Meter,
+        started: float,
+        decisions: tuple[Decision, ...] = (),
+    ) -> ForgeReport:
+        def step(attempt: int, stage: ForgeStage, errors: list[str], **extra: Any) -> None:
+            emit(
+                "forge_step",
+                {
+                    "operation": operation,
+                    "trace_id": trace.trace_id,
+                    "skill": skill_name,
+                    "attempt": attempt,
+                    "stage": stage,
+                    "ok": not errors,
+                    "errors": errors,
+                    **extra,
+                },
+            )
+
+        result = self._upgrader.run(
+            operation=operation,
+            skill_name=skill_name,
+            failure=failure,
+            request_text=request_text,
+            scenario_id=scenario_id,
+            truth=truth,
+            trace=trace,
+            facts=facts,
+            meter=meter,
+            step=step,
+        )
+        attempts = [
+            ForgeAttempt(index, errors)
+            for index, errors in enumerate(result.attempt_errors, start=1)
+        ]
+        previous = result.previous.version
+        if result.skill is not None:
+            emit(
+                "skill_upgraded",
+                {
+                    "trace_id": trace.trace_id,
+                    "operation": operation,
+                    "name": skill_name,
+                    "from_version": previous,
+                    "version": result.skill.version,
+                    "status": result.skill.status,
+                    "attempts": len(attempts),
+                    "cases": result.cases,
+                    "change_summary": result.change_summary,
+                    "pitfall": result.pitfall,
+                    "commit": result.commit.sha,
+                },
+            )
+        else:
+            emit(
+                "skill_rejected",
+                {
+                    "trace_id": trace.trace_id,
+                    "operation": operation,
+                    "name": skill_name,
+                    "kept_version": previous,
+                    "attempts": len(attempts),
+                    "errors": attempts[-1].errors,
+                    "commit": result.commit.sha,
+                },
+            )
+        report = ForgeReport(
+            operation=operation,
+            trace_id=trace.trace_id,
+            outcome="upgraded" if result.skill is not None else "rejected",
+            attempts=attempts,
+            cost=meter.snapshot(elapsed_ms(self._clock, started)),
+            skill=result.skill,
+            commit=result.commit,
+            decisions=decisions,
+            merge_target=skill_name if operation == "merge" else None,
+            previous_version=previous,
+        )
+        return self._finish(report, emit)
 
     def _generate(
         self,
@@ -195,7 +357,7 @@ class SkillForge:
                 ),
             ),
         ]
-        expected = _final_content(trace)
+        expected = final_content(trace)
         attempts: list[ForgeAttempt] = []
         admitted: tuple[SkillVersion, Commit] | None = None
 
@@ -289,6 +451,8 @@ class SkillForge:
                 "trace_id": report.trace_id,
                 "outcome": report.outcome,
                 "skill": report.skill.name if report.skill else None,
+                "version": report.skill.version if report.skill else None,
+                "previous_version": report.previous_version,
                 "merge_target": report.merge_target,
                 "attempts": len(report.attempts),
                 "cost": report.cost.to_dict(),
@@ -353,12 +517,9 @@ class SkillForge:
         )
         notes = [f"验证：第 {attempt} 次生成通过 AST 检查与重放验证（检查器 pass）"]
         return self._library.admit(
-            content, source_trace=trace_id, notes=notes, review_reason=review_reason
+            content,
+            source_trace=trace_id,
+            notes=notes,
+            review_reason=review_reason,
+            at=self._now().isoformat(),
         )
-
-
-def _final_content(trace: Trace) -> dict[str, Any]:
-    final = next((e for e in reversed(trace.events) if e["type"] == "final"), None)
-    content = dict(final["content"]) if final else {}
-    content["artifacts"] = strip_paths(content.get("artifacts", []))
-    return content
