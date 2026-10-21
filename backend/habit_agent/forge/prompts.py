@@ -125,7 +125,10 @@ def render_distill_request(
     parts += ["", "## 可用工具"]
     for tool in tools:
         schema = json.dumps(tool.parameters, ensure_ascii=False)
-        parts.append(f"- {tool.name}：{tool.description} 参数：{schema}")
+        side_effect = (
+            "（有副作用：快通道执行时只暂存，结果确认通过后才真正执行）" if tool.side_effect else ""
+        )
+        parts.append(f"- {tool.name}{side_effect}：{tool.description} 参数：{schema}")
 
     parts += ["", "## 执行轨迹"]
     step = 0

@@ -5,8 +5,8 @@
 2. 参数填充：规则解析 → D3 → param_filler 模型 → schema 校验（见 `params.py`）。缺必填参数
    时按配置反问（默认）或以 `param_missing` 回退；反问的回答拼接到原请求后只重新填参数，
    已选中的技能不变（DESIGN 7.2、ADR-0010）。
-3. 在子进程沙箱里执行技能脚本。
-4. D4 结果确认。
+3. 在子进程沙箱里以暂存模式执行技能脚本：有副作用的工具调用只进暂存清单（ADR-0004）。
+4. D4 结果确认（状态带上暂存清单）：通过则提交暂存清单，不通过或执行异常则丢弃。
 
 任何一步不通过都以对应的回退原因结束，由调用方用新的 Tool SDK 宿主和新的轨迹从头
 执行慢通道。被选中的技能每次都记录使用统计，停用规则由技能库执行。
@@ -48,7 +48,7 @@ from habit_agent.library import SkillLibrary, SkillVersion, UsageRecord, UseOutc
 from habit_agent.llm import LLMClient, ModelConfig
 from habit_agent.metering import Clock, Meter
 from habit_agent.scenarios import Outcome, ScenarioSet
-from habit_agent.tools_sdk import ToolHost, ToolResult
+from habit_agent.tools_sdk import StagedEffect, ToolHost, ToolResult
 from habit_agent.trace import TraceRecorder
 
 Emit = Callable[[EventType, dict[str, Any]], None]
@@ -173,7 +173,10 @@ class _Run:
             usage = self._o._record_use(skill.name, "param_failed")
             return self._fallback("param_invalid", "；".join(fill.errors), usage)
 
-        host = ToolHost(self._o._scenarios.tools(), meter=self._meter, clock=self._o._clock)
+        # 暂存模式（ADR-0004）：有副作用的工具只进暂存清单，D4 通过后才提交
+        host = ToolHost(
+            self._o._scenarios.tools(), meter=self._meter, clock=self._o._clock, staging=True
+        )
         self._emit(
             "script_started",
             {"skill": skill.name, "version": skill.version, "params": fill.values},
@@ -197,16 +200,39 @@ class _Run:
                 ),
             },
         )
+        staged = host.staged_effects
         if result.error is not None:
+            self._discard(host, "exec_error")
             usage = self._o._record_use(skill.name, "exec_error")
             detail = f"技能脚本执行失败（{result.error.kind}）：{result.error.describe()}"
             return self._fallback("exec_error", detail[:2000], usage)
 
-        verify = self._verify(skill, result.summary or "")
+        if staged:
+            self._emit(
+                "effects_staged",
+                {
+                    "skill": skill.name,
+                    "version": skill.version,
+                    "effects": [effect.to_dict() for effect in staged],
+                },
+            )
+        verify = self._verify(skill, result.summary or "", staged)
         if verify is not None:
+            self._discard(host, "verify_failed")
             usage = self._o._record_use(skill.name, "verify_failed")
             return self._fallback("verify_failed", verify, usage)
 
+        if staged:
+            committed = host.commit()
+            self._emit(
+                "effects_committed",
+                {
+                    "skill": skill.name,
+                    "version": skill.version,
+                    "effects": [effect.to_dict() for effect in staged],
+                    "ok": all(item.ok for item in committed),
+                },
+            )
         usage = self._o._record_use(skill.name, "succeeded")
         assert result.output is not None
         answer = result.output.get("answer")
@@ -263,6 +289,19 @@ class _Run:
         )
         return append_clarification(self._text, answer)
 
+    def _discard(self, host: ToolHost, reason: FallbackReason) -> None:
+        """丢弃暂存清单（执行异常或 D4 不通过），外部状态保持不变。"""
+        dropped = host.discard()
+        if dropped:
+            self._emit(
+                "effects_discarded",
+                {
+                    "reason": reason,
+                    "skill": self._skill.name if self._skill else None,
+                    "effects": [effect.to_dict() for effect in dropped],
+                },
+            )
+
     def _select(
         self, skills: list[SkillVersion], parsed: Mapping[str, str], facts: Sequence[str]
     ) -> SkillVersion | FastPathReport:
@@ -318,10 +357,17 @@ class _Run:
             return self._fallback("precondition_failed", f"前置条件不满足：{listed}")
         return skill
 
-    def _verify(self, skill: SkillVersion, summary: str) -> str | None:
-        """D4。返回不通过的原因；通过（或 D4 不生效）时返回 None。"""
+    def _verify(
+        self, skill: SkillVersion, summary: str, staged: Sequence[StagedEffect] = ()
+    ) -> str | None:
+        """D4：状态里带上暂存清单，Jev 判断"按这个方案执行是否满足请求"。"""
         point = self._o._decisions.points["D4"]
-        context = {"request": self._text, "skill": skill.name, "summary": summary}
+        context = {
+            "request": self._text,
+            "skill": skill.name,
+            "summary": summary,
+            "staged_effects": [effect.summary for effect in staged] or None,
+        }
         try:
             decisions = self._o._decisions.ask(
                 assemble_state(point, context),

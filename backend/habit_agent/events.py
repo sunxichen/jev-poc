@@ -28,6 +28,9 @@ EventType = Literal[
     "fallback",
     "clarification_asked",
     "clarification_answered",
+    "effects_staged",
+    "effects_committed",
+    "effects_discarded",
 ]
 
 

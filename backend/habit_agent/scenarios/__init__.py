@@ -7,7 +7,19 @@ from habit_agent.scenarios.base import (
     Params,
     Scenario,
     ScenarioSet,
+    SupportsCheckpoint,
     Verdict,
+    scenario_checkpoint,
 )
 
-__all__ = ["CheckResult", "EnvChange", "Outcome", "Params", "Scenario", "ScenarioSet", "Verdict"]
+__all__ = [
+    "CheckResult",
+    "EnvChange",
+    "Outcome",
+    "Params",
+    "Scenario",
+    "ScenarioSet",
+    "SupportsCheckpoint",
+    "Verdict",
+    "scenario_checkpoint",
+]

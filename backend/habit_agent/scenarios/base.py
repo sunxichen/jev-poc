@@ -6,11 +6,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import random
 from collections.abc import Iterable, Iterator, Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from habit_agent.tools_sdk import Tool
 
@@ -84,6 +86,24 @@ class Scenario(Protocol):
         参考解法和检查器在变化后的环境里照常工作（期望值按新环境计算）。
         """
         ...
+
+
+@runtime_checkable
+class SupportsCheckpoint(Protocol):
+    """有可变外部状态的场景（如 S3）实现它：重放验证在初始数据的快照上进行。
+
+    checkpoint() 进入时把状态恢复到初始快照，退出时恢复原状。这样重放有副作用的
+    技能脚本不会在真实环境里重复派单或重复通知。慢通道与快通道不使用它。
+    """
+
+    def checkpoint(self) -> AbstractContextManager[None]: ...
+
+
+def scenario_checkpoint(scenario: Scenario) -> AbstractContextManager[None]:
+    """场景支持 checkpoint 就用它隔离，否则是空操作（S1 的查询与导出无需隔离）。"""
+    if isinstance(scenario, SupportsCheckpoint):
+        return scenario.checkpoint()
+    return contextlib.nullcontext()
 
 
 class ScenarioSet:

@@ -25,7 +25,8 @@ MATCH_TEXT = (
 NO_MATCH_OPTION = "None of the skills above fits this request."
 VERIFY_TEXT = (
     "A skill was run to handle the user's request. The state gives the request, the skill's "
-    "name and the summary of what the skill did and found. Does this result completely "
+    "name, the summary of what the skill did and found, and the side effects it staged for "
+    "commitment (if any). Do this result and the staged side effects together completely "
     "satisfy what the user asked for?"
 )
 

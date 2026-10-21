@@ -11,8 +11,9 @@ from habit_agent.agent import HabitAgent
 from habit_agent.decision import DecisionClient, DecisionPoints, Ledger
 from habit_agent.events import Event, EventBus
 from habit_agent.library import SkillLibrary
-from habit_agent.scenarios import ScenarioSet
+from habit_agent.scenarios import Scenario, ScenarioSet
 from habit_agent.scenarios.s1_report import S1Scenario
+from habit_agent.scenarios.s3_tickets import S3Scenario
 from habit_agent.settings import AgentConfig
 from habit_agent.trace import TraceStore
 from tests.support.fake_decisions import DecisionStep, ScriptedDecisions
@@ -31,6 +32,9 @@ class AgentHarness:
     library: SkillLibrary
     traces: TraceStore
     clock: FakeClock
+    bus: EventBus
+    s3: S3Scenario | None = None
+    """传了 with_s3=True 时的 S3 工单场景。"""
     events: list[Event] = field(default_factory=list)
 
     def event_types(self) -> list[str]:
@@ -45,6 +49,7 @@ def build_harness(
     library: SkillLibrary | None = None,
     decisions: Sequence[DecisionStep] | ScriptedDecisions | None = None,
     points: DecisionPoints | None = None,
+    with_s3: bool = False,
 ) -> AgentHarness:
     """`decisions` 给一串决策步骤时，脚本用完后按宽松默认回答（D5 值得、D6 新建）；
     要求脚本必须恰好用完时，传入自己构造的 `ScriptedDecisions`。"""
@@ -57,12 +62,14 @@ def build_harness(
         backend = ScriptedDecisions.permissive(decisions or (), clock=clock)
     ledger = Ledger(root / "ledger.sqlite")
     s1 = S1Scenario.create(root / "scenarios" / "s1")
+    s3 = S3Scenario.create(root / "scenarios" / "s3") if with_s3 else None
+    scenarios: list[Scenario] = [s1] if s3 is None else [s1, s3]
     library = library or SkillLibrary(root / "skills")
     traces = TraceStore(root / "traces")
     bus = EventBus()
     agent = HabitAgent(
         llm=llm,
-        scenarios=ScenarioSet([s1]),
+        scenarios=ScenarioSet(scenarios),
         library=library,
         traces=traces,
         events=bus,
@@ -87,6 +94,8 @@ def build_harness(
         library=library,
         traces=traces,
         clock=clock,
+        bus=bus,
+        s3=s3,
     )
     bus.subscribe(harness.events.append)
     return harness

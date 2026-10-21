@@ -98,6 +98,34 @@ def call_tool(
     )
 
 
+def call_tools(
+    calls: Sequence[tuple[str, dict[str, Any]]],
+    *,
+    content: str | None = None,
+    usage: TokenUsage = DEFAULT_USAGE,
+    latency_ms: int = DEFAULT_LATENCY_MS,
+) -> LLMResponse:
+    """一步：模型在同一轮里调用多个工具。"""
+    tool_calls = tuple(
+        ToolCall(
+            id=f"call_{next(_call_ids)}",
+            name=name,
+            arguments=args,
+            raw_arguments=json.dumps(args, ensure_ascii=False),
+        )
+        for name, args in calls
+    )
+    return LLMResponse(
+        model="",
+        content=content,
+        tool_calls=tool_calls,
+        reasoning_content=None,
+        usage=usage,
+        latency_ms=latency_ms,
+        finish_reason="tool_calls",
+    )
+
+
 def answer(
     text: str, *, usage: TokenUsage = DEFAULT_USAGE, latency_ms: int = DEFAULT_LATENCY_MS
 ) -> LLMResponse:

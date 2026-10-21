@@ -37,6 +37,7 @@ from habit_agent.llm import LLMError
 from habit_agent.llm.deepseek import DeepSeekClient
 from habit_agent.scenarios import ScenarioSet
 from habit_agent.scenarios.s1_report import S1Scenario
+from habit_agent.scenarios.s3_tickets import S3Scenario
 from habit_agent.settings import Settings
 from habit_agent.trace import TraceStore
 
@@ -53,7 +54,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=[],
         help="真实参数 JSON，提供后由检查器判卷；多条请求时按顺序每条给一个",
     )
-    run.add_argument("--sample", action="store_true", help="用 S1 参数采样器和请求模板生成请求")
+    run.add_argument(
+        "--sample", action="store_true", help="用所选场景的参数采样器和请求模板生成请求"
+    )
     run.add_argument("--seed", type=int, default=0, help="--sample 的随机种子")
     run.add_argument("--count", type=int, default=1, help="--sample 生成的请求条数")
     run.add_argument(
@@ -75,14 +78,21 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     settings = Settings()
     workdir: Path = args.workdir or settings.runtime_dir / "cli"
-    s1 = S1Scenario.create(workdir / "scenarios" / "s1")
+    scenarios = ScenarioSet(
+        [
+            S1Scenario.create(workdir / "scenarios" / "s1"),
+            # S3 的工单改动和通知记录要跨请求延续，不能每次启动都重置
+            S3Scenario.open_or_create(workdir / "scenarios" / "s3"),
+        ]
+    )
+    sampled = scenarios.get(args.scenario)
 
     requests: list[tuple[str, dict[str, Any] | None]] = []
     if args.sample:
         rng = random.Random(args.seed)
         for _ in range(args.count):
-            params = s1.sample_params(rng)
-            requests.append((s1.render_request(params, rng), params))
+            params = sampled.sample_params(rng)
+            requests.append((sampled.render_request(params, rng), params))
     elif args.text:
         if args.truth and len(args.truth) != len(args.text):
             parser.error("--truth 的个数必须与请求条数相同")
@@ -112,7 +122,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     events = EventBus()
     if not args.quiet:
         events.subscribe(_print_event)
-    scenarios = ScenarioSet([s1])
     agent = HabitAgent(
         llm=llm,
         scenarios=scenarios,
@@ -190,6 +199,14 @@ def _print_event(event: Event) -> None:
         else:
             status = f"失败（{data['error']['kind']}）：{data['error']['message'][:300]}"
         print(f"    {data['tool_calls']} 次工具调用 · {data['latency_ms']} ms · {status}")
+    elif event.type == "effects_staged":
+        print(f"[快通道] 暂存 {len(data['effects'])} 项副作用（D4 通过后才真正执行）：")
+        for effect in data["effects"]:
+            print(f"    · {effect['summary']}")
+    elif event.type == "effects_committed":
+        print(f"[快通道] D4 通过，已提交 {len(data['effects'])} 项副作用")
+    elif event.type == "effects_discarded":
+        print(f"[快通道] 丢弃 {len(data['effects'])} 项暂存的副作用（{data['reason']}）")
     elif event.type == "fallback":
         disabled = "（技能已停用）" if data["skill_disabled"] else ""
         print(f"[快通道] 回退：{data['reason']} · {data['detail'][:300]}{disabled}")

@@ -38,7 +38,7 @@ from habit_agent.library import (
 )
 from habit_agent.llm import ChatMessage, LLMClient, LLMError, ModelConfig
 from habit_agent.metering import Clock, Meter, PerRequestCost, default_clock, elapsed_ms
-from habit_agent.scenarios import Outcome, ScenarioSet
+from habit_agent.scenarios import Outcome, ScenarioSet, scenario_checkpoint
 from habit_agent.tools_sdk import ToolHost
 from habit_agent.trace import Trace, TraceStore
 
@@ -478,7 +478,17 @@ class SkillForge:
     def _replay(
         self, script: str, case: RegressionCase, meter: Meter
     ) -> tuple[list[str], dict[str, Any]]:
-        """重放验证：直接执行模式的新宿主 + 沙箱执行 + 场景检查器。"""
+        """重放验证：直接执行模式的新宿主 + 沙箱执行 + 场景检查器。
+
+        场景提供 checkpoint() 时（如 S3）先在它的隔离范围里重放：副作用只落在场景的
+        初始快照上，退出后恢复真实状态，所以重放不会重复派单或重复通知。
+        """
+        with scenario_checkpoint(self._scenarios.get(case.scenario)):
+            return self._replay_in_place(script, case, meter)
+
+    def _replay_in_place(
+        self, script: str, case: RegressionCase, meter: Meter
+    ) -> tuple[list[str], dict[str, Any]]:
         host = ToolHost(self._scenarios.tools(), meter=meter, clock=self._clock)
         result = self._executor.run(script, case.params, host)
         extra: dict[str, Any] = {"latency_ms": result.latency_ms, "tool_calls": result.tool_calls}
