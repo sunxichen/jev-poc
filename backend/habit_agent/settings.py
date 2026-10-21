@@ -37,6 +37,10 @@ class AgentConfig(BaseModel):
     """技能工坊生成或验证失败后，带着错误重试的次数。"""
     on_missing_param: Literal["ask_user", "fallback"] = "ask_user"
     """快通道缺必填参数时的行为（DESIGN 7.2）：反问，或以 param_missing 回退。"""
+    fast_path_enabled: bool = True
+    """关闭时所有请求直接走慢通道（基线，DESIGN 16）。"""
+    forge_enabled: bool = True
+    """关闭时慢通道成功后不进技能工坊。基线同时关闭两者：学到的技能不会被用到。"""
 
 
 class Settings(BaseSettings):

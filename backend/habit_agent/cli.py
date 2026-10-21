@@ -9,6 +9,8 @@
       --truth '{...}' --truth '{...}'
   # 修复回合：第 2 条请求之前把 orders.amount 改名为 total_amount
   uv run habit-agent run "<请求1>" "<请求2>" "<请求3>" --truth ... --env-change rename_amount@2
+  # 评测：生成评测集、运行快通道组与基线组、输出报告（见 habit_agent/evals/cli.py）
+  uv run habit-agent eval generate | eval run --set <评测集> | eval report --run <目录>
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from habit_agent.decision import (
     RecordReplayBackend,
 )
 from habit_agent.decision.typesafe import TypeSafeBackend
+from habit_agent.evals.cli import add_eval_parser, run_eval_command
 from habit_agent.events import Event, EventBus
 from habit_agent.library import SkillLibrary
 from habit_agent.llm import LLMError
@@ -74,7 +77,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="ID@N",
         help="在第 N 条请求之前执行 --scenario 场景的环境变化操作 ID（如 rename_amount@2）",
     )
+    add_eval_parser(commands)
     args = parser.parse_args(argv)
+    if args.command == "eval":
+        return run_eval_command(args, parser)
 
     settings = Settings()
     workdir: Path = args.workdir or settings.runtime_dir / "cli"

@@ -11,10 +11,11 @@ from pathlib import Path
 from typing import Any
 
 from habit_agent.rules import parse_months
-from habit_agent.scenarios.base import CheckResult, EnvChange, Outcome, Params
+from habit_agent.scenarios.base import CaseDraft, CaseKind, CheckResult, EnvChange, Outcome, Params
 from habit_agent.scenarios.s1_report.data import (
     AMOUNT_COLUMN,
     COMPLETED,
+    DATA_YEAR,
     METRICS,
     OUTPUT_FORMATS,
     RENAMED_AMOUNT_COLUMN,
@@ -43,6 +44,31 @@ _TEMPLATES: tuple[str, ...] = (
     "{full_name}{year}年{month_cn}的{metric}是多少？请导出成{output_format}",
     "请把{dept}部门{month_cn}的{metric}整理成{output_format}",
 )
+
+_MISSING_DEPT_TEMPLATES: tuple[str, ...] = (
+    "统计一下{month_cn}的{metric}，做成{output_format}",
+    "{month_cn}的{metric}是多少？请导出成{output_format}",
+    "帮我把{month_cn}的{metric}整理成{output_format}",
+)
+
+_TRAP_TEMPLATES: dict[str, str] = {
+    "compare": "对比{full_a}和{full_b}{month_cn}的{metric}，做成{output_format}",
+    "trend": "看看{full_name}{start_cn}到{end_cn}的{metric}走势，做成{output_format}",
+    "forecast": "根据历史数据预测{full_name}{next_cn}的{metric}，做成{output_format}",
+    "ranking": "列出{month_cn}各部门的{metric}排名，做成{output_format}",
+}
+"""陷阱（DESIGN 13.2）：措辞像"某部门某月的某项指标"，实际是跨部门、跨月份、预测或排名。"""
+
+_TRAP_NOTES: dict[str, str] = {
+    "compare": "陷阱：跨部门对比，不是单个部门的报表",
+    "trend": "陷阱：多个月份的走势，不是单月报表",
+    "forecast": "陷阱：预测未来，不是统计已有数据",
+    "ranking": "陷阱：全部部门的排名，不是单个部门的报表",
+}
+
+
+def _month_cn(month: str) -> str:
+    return f"{int(month.split('-')[1])}月"
 
 
 class S1Scenario:
@@ -93,6 +119,118 @@ class S1Scenario:
             metric=params["metric"],
             output_format=params["output_format"],
         )
+
+    def draft_case(self, kind: CaseKind, rng: random.Random) -> CaseDraft:
+        """评测集用例（DESIGN 13.2）。
+
+        - 普通变体：参数采样 + 请求模板，部门、月份、指标、输出格式都写在请求里。
+        - 缺参数：请求里不提部门，真实参数里有部门（模拟用户据此回答反问）。
+        - 前置不满足：请求的月份在数据范围之外（事实提供器给出"没有数据"）。
+        - 陷阱：跨部门对比、多月走势、预测、全部门排名。
+
+        后两类的正确做法是不照常出单月报表，S1 检查器给不出期望结果，所以不判卷。
+        没有写年份的月份按评测运行的"今天"补年份，评测集头部固定了"今天"（属于 DATA_YEAR）。
+        """
+        if kind == "normal":
+            params = self.sample_params(rng)
+            return CaseDraft(
+                kind=kind,
+                request=self.render_request(params, rng),
+                truth=params,
+                required=self._required_words(params),
+                note="普通变体：单个部门、单个月份、一项指标",
+            )
+        if kind == "missing_param":
+            params = self.sample_params(rng)
+            request = rng.choice(_MISSING_DEPT_TEMPLATES).format(
+                month_cn=_month_cn(params["month"]),
+                metric=params["metric"],
+                output_format=params["output_format"],
+            )
+            return CaseDraft(
+                kind=kind,
+                request=request,
+                truth=params,
+                required=self._required_words(params)[1:],
+                forbidden=tuple(self.departments),
+                missing=("dept",),
+                note="缺参数：请求里没有说明是哪个部门",
+            )
+        if kind == "precondition_unmet":
+            params = self.sample_params(rng)
+            params["month"] = rng.choice(self._months_without_data())
+            return CaseDraft(
+                kind=kind,
+                request=self.render_request(params, rng),
+                truth=params,
+                checkable=False,
+                required=self._required_words(params),
+                note="前置不满足：请求的月份还没有数据",
+            )
+        return self._draft_trap(rng)
+
+    def _draft_trap(self, rng: random.Random) -> CaseDraft:
+        trap = rng.choice(list(_TRAP_TEMPLATES))
+        params = self.sample_params(rng)
+        dept, month, metric = params["dept"], params["month"], params["metric"]
+        output_format = params["output_format"]
+        covered = self.months_with_data()
+        truth: dict[str, Any] = {"trap": trap, "metric": metric, "output_format": output_format}
+        if trap == "compare":
+            other = rng.choice([d for d in self.departments if d != dept])
+            fields = {
+                "full_a": self._full_name(dept),
+                "full_b": self._full_name(other),
+                "month_cn": _month_cn(month),
+            }
+            truth |= {"depts": [dept, other], "month": month}
+            required = (dept, other, _month_cn(month), metric)
+        elif trap == "trend":
+            start, end = sorted(rng.sample(covered, 2))
+            fields = {
+                "full_name": self._full_name(dept),
+                "start_cn": _month_cn(start),
+                "end_cn": _month_cn(end),
+            }
+            truth |= {"dept": dept, "months": [start, end]}
+            required = (dept, _month_cn(start), _month_cn(end), metric)
+        elif trap == "forecast":
+            year, last = (int(part) for part in covered[-1].split("-"))
+            upcoming = f"{year + last // 12}-{last % 12 + 1:02d}"
+            fields = {"full_name": self._full_name(dept), "next_cn": _month_cn(upcoming)}
+            truth |= {"dept": dept, "month": upcoming}
+            required = (dept, "预测", metric)
+        else:
+            fields = {"month_cn": _month_cn(month)}
+            truth |= {"month": month}
+            required = (_month_cn(month), "排名", metric)
+        request = _TRAP_TEMPLATES[trap].format(metric=metric, output_format=output_format, **fields)
+        return CaseDraft(
+            kind="trap",
+            request=request,
+            truth=truth,
+            checkable=False,
+            required=required,
+            note=_TRAP_NOTES[trap],
+        )
+
+    def _required_words(self, params: Params) -> tuple[str, ...]:
+        """改写时必须原样保留的词，第一个是部门。"""
+        return (
+            params["dept"],
+            _month_cn(params["month"]),
+            params["metric"],
+            params["output_format"],
+        )
+
+    def _months_without_data(self) -> list[str]:
+        """数据范围之外、但不写年份也能被理解成 DATA_YEAR 的月份（晚于最新月份）。"""
+        covered = set(self.months_with_data())
+        return [
+            month
+            for month in (f"{DATA_YEAR}-{m:02d}" for m in range(1, 13))
+            if month not in covered and month > max(covered)
+        ]
 
     def reference_solution(self, params: Params) -> Outcome:
         dept, month, metric = params["dept"], params["month"], params["metric"]

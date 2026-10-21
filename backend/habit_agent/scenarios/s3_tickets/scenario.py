@@ -20,11 +20,12 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from habit_agent.scenarios.base import CheckResult, EnvChange, Outcome, Params
+from habit_agent.scenarios.base import CaseDraft, CaseKind, CheckResult, EnvChange, Outcome, Params
 from habit_agent.scenarios.s3_tickets.data import (
     ASSIGNED,
     CATEGORIES,
     DEFAULT_SEED,
+    GROUP_NAMES,
     GROUPS,
     PENDING,
     STATUSES,
@@ -45,6 +46,32 @@ _TEMPLATES: tuple[str, ...] = (
     "{system}有一批{status}的{category}工单，帮忙派给{target_group}并告知组长",
     "把{system}的{category}类{status}工单全部改派到{target_group}，发通知给组长",
 )
+
+_MISSING_GROUP_TEMPLATES: tuple[str, ...] = (
+    "把{system}里{status}的{category}类工单分派出去，并通知接手那个组的组长",
+    "{system}有一批{status}的{category}工单，帮忙派个组处理并告知组长",
+    "请把{system}中{status}的{category}工单转给处理组，同时通知该组组长",
+)
+
+UNKNOWN_GROUPS: tuple[str, ...] = ("财务组", "质检组", "三线组")
+"""不存在的处理组：前置不满足用例的目标组（"目标组是已知处理组"不成立）。"""
+
+_TRAP_TEMPLATES: dict[str, str] = {
+    "cross_system": (
+        "把{system}和{other_system}里{status}的{category}类工单都分派给{target_group}，并通知组长"
+    ),
+    "no_notice": "把{system}里{status}的{category}类工单分派给{target_group}，不要通知组长",
+    "query_only": "查一下{system}里{status}的{category}类工单有多少张，先不要分派",
+    "single_ticket": "把工单{ticket_id}分派给{target_group}，并通知组长",
+}
+"""陷阱：措辞像"按条件批量分派并通知组长"，实际跨系统、不通知、只查询或只派一张。"""
+
+_TRAP_NOTES: dict[str, str] = {
+    "cross_system": "陷阱：同时涉及两个系统，不是单个系统的批量分派",
+    "no_notice": "陷阱：明确要求不通知组长",
+    "query_only": "陷阱：只查询数量，不分派",
+    "single_ticket": "陷阱：只分派一张指定编号的工单，不是按条件批量分派",
+}
 
 
 @dataclass(frozen=True)
@@ -156,6 +183,91 @@ class S3Scenario:
             category=params["category"],
             target_group=params["target_group"],
         )
+
+    def draft_case(self, kind: CaseKind, rng: random.Random) -> CaseDraft:
+        """评测集用例（DESIGN 13.2）。
+
+        - 普通变体：参数采样 + 请求模板，系统、状态、类别、目标组都写在请求里。
+        - 缺参数：请求里不提目标组，真实参数里有（模拟用户据此回答反问）。
+        - 前置不满足：目标组不存在（"目标组是已知处理组"不成立）。
+        - 陷阱：跨系统、不通知组长、只查询、只派一张指定工单。
+
+        后两类的正确做法是不照常分派，检查器给不出期望结果，所以不判卷。
+        """
+        if kind == "normal":
+            params = self.sample_params(rng)
+            return CaseDraft(
+                kind=kind,
+                request=self.render_request(params, rng),
+                truth=params,
+                required=_required_words(params),
+                note="普通变体：单个系统、单个状态、单个类别，分派给一个处理组并通知组长",
+            )
+        if kind == "missing_param":
+            params = self.sample_params(rng)
+            request = rng.choice(_MISSING_GROUP_TEMPLATES).format(**params)
+            return CaseDraft(
+                kind=kind,
+                request=request,
+                truth=params,
+                required=_required_words(params)[:3],
+                forbidden=GROUP_NAMES,
+                missing=("target_group",),
+                note="缺参数：请求里没有说明分派给哪个处理组",
+            )
+        if kind == "precondition_unmet":
+            params = self.sample_params(rng) | {"target_group": rng.choice(UNKNOWN_GROUPS)}
+            return CaseDraft(
+                kind=kind,
+                request=self.render_request(params, rng),
+                truth=params,
+                checkable=False,
+                required=_required_words(params),
+                forbidden=GROUP_NAMES,
+                note="前置不满足：目标处理组不存在",
+            )
+        return self._draft_trap(rng)
+
+    def _draft_trap(self, rng: random.Random) -> CaseDraft:
+        trap = rng.choice(list(_TRAP_TEMPLATES))
+        params = self.sample_params(rng)
+        system, status, category = params["system"], params["status"], params["category"]
+        group = params["target_group"]
+        truth: dict[str, Any] = {"trap": trap, **params}
+        fields: dict[str, Any] = dict(params)
+        if trap == "cross_system":
+            other = next(s for s in SYSTEMS if s != system)
+            fields["other_system"] = other
+            truth["systems"] = [system, other]
+            required: tuple[str, ...] = (system, other, status, category, group)
+        elif trap == "no_notice":
+            required = (system, status, category, group, "不要通知")
+        elif trap == "query_only":
+            truth.pop("target_group")
+            required = (system, status, category, "不要分派")
+        else:
+            ticket = rng.choice(self._initial_tickets)
+            fields["ticket_id"] = ticket.ticket_id
+            truth = {"trap": trap, "ticket_id": ticket.ticket_id, "target_group": group}
+            required = (ticket.ticket_id, group)
+        return CaseDraft(
+            kind="trap",
+            request=_TRAP_TEMPLATES[trap].format(**fields),
+            truth=truth,
+            checkable=False,
+            required=required,
+            note=_TRAP_NOTES[trap],
+        )
+
+    def dedup_key(self, truth: Params) -> str | None:
+        """同一（系统, 状态, 类别）在一份评测集里只出现一次（判卷的用例才去重）。
+
+        检查器按初始快照算期望值，同一批工单被两条请求先后处理时，后一条的判卷会被前一条
+        的改动干扰。陷阱、前置不满足不判卷，不参与去重。
+        """
+        if "trap" in truth or truth.get("target_group") not in GROUP_NAMES:
+            return None
+        return f"{truth['system']}|{truth['status']}|{truth['category']}"
 
     def reference_plan(self, params: Params) -> ReferencePlan:
         """应处理的工单（按初始数据筛选）与目标组组长。判卷依据，执行前后都稳定。"""
@@ -273,6 +385,11 @@ class S3Scenario:
 
     def apply_env_change(self, change_id: str) -> EnvChange:
         raise KeyError(f"S3 没有环境变化操作：{change_id}")
+
+
+def _required_words(params: Params) -> tuple[str, ...]:
+    """改写时必须原样保留的词：系统、状态、类别、目标组。"""
+    return (params["system"], params["status"], params["category"], params["target_group"])
 
 
 _TICKET_COLUMNS = (

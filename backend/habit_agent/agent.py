@@ -112,6 +112,8 @@ class HabitAgent:
             clock=clock,
             now=now,
         )
+        self._fast_path_enabled = config.fast_path_enabled
+        self._forge_enabled = config.forge_enabled
         self._request_count = 0
 
     def handle(
@@ -131,7 +133,7 @@ class HabitAgent:
         facts = self._scenarios.facts(request.text, today)
 
         fast: FastPathReport | None = None
-        if self._library.active_names():
+        if self._fast_path_enabled and self._library.active_names():
             recorder = self._traces.new_recorder()
             fast = self._fast_path.run(
                 request.text,
@@ -168,7 +170,7 @@ class HabitAgent:
             request, request_id, started, meter, recorder, outcome, emit, fast=fast
         )
 
-        if result.check is not None and result.check.passed:
+        if self._forge_enabled and result.check is not None and result.check.passed:
             assert request.scenario is not None and request.truth is not None
             failure = SkillFailure.from_fast_path(fast) if fast is not None else None
             if failure is not None:

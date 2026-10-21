@@ -19,6 +19,11 @@ from habit_agent.tools_sdk import Tool
 Params = Mapping[str, Any]
 Verdict = Literal["pass", "fail"]
 
+CaseKind = Literal["normal", "trap", "missing_param", "precondition_unmet"]
+"""评测集里一条请求的用例类型（CONTEXT：用例类型）。环境变化不是请求，单独成行。"""
+
+CASE_KINDS: tuple[CaseKind, ...] = ("normal", "trap", "missing_param", "precondition_unmet")
+
 
 @dataclass
 class Outcome:
@@ -104,6 +109,50 @@ def scenario_checkpoint(scenario: Scenario) -> AbstractContextManager[None]:
     if isinstance(scenario, SupportsCheckpoint):
         return scenario.checkpoint()
     return contextlib.nullcontext()
+
+
+@dataclass(frozen=True)
+class CaseDraft:
+    """场景为评测集起草的一条请求（改写措辞之前）。
+
+    `truth` 是真实参数：模拟用户按它回答反问；`checkable` 为真时检查器按它判卷。陷阱、
+    前置不满足这类"正确做法是不照常执行"的用例，场景检查器给不出期望结果时设为 False，
+    评测只按路径统计它们。`required` / `forbidden` 约束改写：改写后的请求必须原样包含
+    `required` 里的每个词、不能出现 `forbidden` 里的任何词（例如缺参数用例不能补出部门）。
+    """
+
+    kind: CaseKind
+    request: str
+    truth: dict[str, Any]
+    checkable: bool = True
+    required: tuple[str, ...] = ()
+    forbidden: tuple[str, ...] = ()
+    missing: tuple[str, ...] = ()
+    """缺参数用例故意略去的参数名。"""
+    note: str = ""
+    """中文，说明这条用例特殊在哪里（给改写模型和报告看）。"""
+
+
+@runtime_checkable
+class EvalCaseSource(Protocol):
+    """可选：场景能起草四种用例类型的请求。
+
+    没有实现它的场景只能贡献普通变体（用 `sample_params` + `render_request`），它在
+    陷阱、缺参数、前置不满足上的份额由其他场景承担。
+    """
+
+    def draft_case(self, kind: CaseKind, rng: random.Random) -> CaseDraft: ...
+
+
+@runtime_checkable
+class SupportsDedupKey(Protocol):
+    """可选：场景声明哪些真实参数组合在同一份评测集里不能重复出现。
+
+    返回 None 表示这条用例不参与去重。例如 S3 的检查器把同一目标组的第二次通知判为重复
+    通知，所以同一（系统, 状态, 类别）组合只能出现一次。
+    """
+
+    def dedup_key(self, truth: Params) -> str | None: ...
 
 
 class ScenarioSet:

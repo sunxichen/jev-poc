@@ -56,6 +56,16 @@ class PerRequestCost:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> PerRequestCost:
+        return cls(**{**data, "llm_tokens": TokenUsage(**data["llm_tokens"])})
+
+    @classmethod
+    def zero(cls) -> PerRequestCost:
+        return cls(
+            llm_calls=0, llm_tokens=TokenUsage(), llm_ms=0, tool_calls=0, tool_ms=0, total_ms=0
+        )
+
 
 class Meter:
     """一条请求内的计量累加器。"""
