@@ -1,0 +1,28 @@
+# 密钥
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / 前端
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# 运行时产物（ADR-0008：各自是独立的 git 仓库，由技能库自己初始化并提交）
+runtime/
+runs/
+
+# 编辑器与系统
+.DS_Store
+.idea/
+.vscode/

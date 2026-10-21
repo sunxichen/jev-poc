@@ -1,6 +1,6 @@
 # 01 工程骨架
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: —
 
@@ -24,3 +24,11 @@ Parent: `.scratch/habit-agent/PRD.md`
 None - can start immediately
 
 ## Comments
+
+### 2026-10-21 Orchestrator 验收
+
+- 实现者：worker w01（deepseek-v4.1-flash）。
+- `make check` 由 Orchestrator 复跑通过：ruff、ruff format、pyright 0 错误、pytest 3 passed / 1 deselected（live）、vitest 4 passed、`pnpm build` 成功。
+- worker 实测：`make dev` 的 SSE 心跳每秒一条，经 Vite 代理可用，无头浏览器读到计数增长。
+- 约定：运行时技能库放 `runtime/`（建议 `runtime/skills/`），评测产物放 `runs/`，两者都已被 git 忽略。`Settings` 从仓库根目录的 `.env` 读取配置。
+- 留给后续 ticket：共享事件类型在引入事件总线时再定义（13）；Vite 默认只监听 `localhost`。
