@@ -1,6 +1,6 @@
 # 08 修复、棘轮与环境变化
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: 05
 
@@ -24,3 +24,19 @@ Parent: `.scratch/habit-agent/PRD.md`
 - 05 快通道命中（S1）（`05-fast-path-hit-s1.md`）
 
 ## Comments
+
+### 2026-10-21 Orchestrator 验收
+
+- 实现者：worker w08（claude-opus-5-5），在 worktree t08 中完成。
+- `make check` 由 Orchestrator 复跑通过：pytest 129 passed。worker 做过一次变异检查：只用新用例做回归时，有 3 个测试失败，说明测试确实守住了棘轮。
+- 真实环境验证（真实 DeepSeek 和 Jev）：
+  - 第 1 条请求冷启动，归纳出 v1。
+  - 字段改名后，第 2 条请求以 exec_error 回退（`no such column: amount`），慢通道完成任务。修复在第 1 次尝试就通过，回归 2/2 条通过，生成 v2，耗时 86 秒。
+  - 第 3 条请求以 fast_hit 命中 v2，耗时 1.8 秒，检查 pass。
+- 约定：
+  - 时间线存放在 `meta.json` 的 `history` 字段中。
+  - 15 号界面需要的接口：`library.history()` 返回时间线，`library.diff(name, a, b).to_dict()` 返回两个版本的差异。
+  - 修复时不问 D5 和 D6。
+  - 合并或修复改变参数定义时，旧回归用例的参数由模型通过 `regression_params` 迁移，判卷仍用用例原有的真实参数。
+  - 被拒绝的升级也会提交到技能库仓库，提交信息以 `keep` 开头。
+- 风险：修复时模型偏保守，只做最小改动，没有借机泛化。新版本仍然写死了指标、格式和 `total_amount` 列名。合并场景还没有在真实环境中跑过。是否需要强化泛化，等 10 号评测得出命中率后再决定。
