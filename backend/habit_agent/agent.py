@@ -1,10 +1,10 @@
 """HabitAgent 中间件主入口：处理一条请求。
 
-对外只有 `handle`。内部按 Harness 的三个挂载点组织：请求前（快通道）、工具返回后
-（入口裁剪，17）、任务结束后（技能工坊）。技能库有启用技能时先走快通道；命中就直接
-返回，回退时慢通道用新的 Tool SDK 宿主和新的轨迹从头执行。检查器判 pass 的慢通道
-轨迹交给技能工坊：快通道以 exec_error / verify_failed 回退时修复那个技能，否则归纳；
-工坊同步运行，`handle` 在它完成后才返回（ADR-0005）。
+对外只有 `handle`（输入请求和一个可选的**反问回答方**）。内部按 Harness 的三个挂载点
+组织：请求前（快通道）、工具返回后（入口裁剪，17）、任务结束后（技能工坊）。技能库有启用
+技能时先走快通道；命中就直接返回，回退时慢通道用新的 Tool SDK 宿主和新的轨迹从头执行。
+检查器判 pass 的慢通道轨迹交给技能工坊：快通道以 exec_error / verify_failed 回退时修复
+那个技能，否则归纳；工坊同步运行，`handle` 在它完成后才返回（ADR-0005）。
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
+from habit_agent.clarification import ClarificationResponder
 from habit_agent.decision import DecisionClient, WallClock, utc_now
 from habit_agent.events import EventBus, EventType
 from habit_agent.executor import SkillExecutor
@@ -97,6 +98,7 @@ class HabitAgent:
             executor=executor,
             clock=clock,
             now=now,
+            on_missing_param=config.on_missing_param,
         )
         self._forge = SkillForge(
             llm=llm,
@@ -112,7 +114,9 @@ class HabitAgent:
         )
         self._request_count = 0
 
-    def handle(self, request: Request) -> RequestResult:
+    def handle(
+        self, request: Request, *, clarify: ClarificationResponder | None = None
+    ) -> RequestResult:
         self._request_count += 1
         request_id = f"req_{self._request_count:04d}"
         started = self._clock()
@@ -138,6 +142,7 @@ class HabitAgent:
                 recorder=recorder,
                 meter=meter,
                 emit=emit,
+                clarify=clarify,
             )
             if fast.hit:
                 assert fast.outcome is not None
@@ -151,11 +156,12 @@ class HabitAgent:
         recorder = self._traces.new_recorder()
         slow = self._slow_path.run(
             request.text,
-            system_prompt=slow_path_system_prompt(today),
+            system_prompt=slow_path_system_prompt(today, can_ask_user=clarify is not None),
             host=host,
             recorder=recorder,
             meter=meter,
             emit=emit,
+            clarify=clarify,
         )
         outcome = Outcome(answer=slow.answer, artifacts=host.artifacts)
         result = self._finish(

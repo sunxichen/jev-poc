@@ -2,6 +2,9 @@
 
 大模型思考 → 调用工具 → 观察 → … → 最终回答。每次模型调用和工具调用都写入轨迹、
 计入单次计量，并发出 llm_step / tool_step 事件。工具报错会作为工具结果交还模型。
+
+注入反问回答方时，工具列表里会多一个不属于任何场景的 `ask_user` 工具（ADR-0010），
+与快通道共用同一个回答方。
 """
 
 from __future__ import annotations
@@ -11,6 +14,13 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal
 
+from habit_agent.clarification import (
+    ASK_USER_SPEC,
+    ASK_USER_TOOL,
+    ClarificationError,
+    ClarificationResponder,
+    is_superfluous,
+)
 from habit_agent.events import EventType
 from habit_agent.llm import ChatMessage, LLMClient, ModelConfig, ToolCall, ToolSpec
 from habit_agent.metering import Meter
@@ -27,9 +37,15 @@ _SYSTEM_PROMPT = """你是一名业务助理，通过调用工具完成用户的
 - 用户要表格或图表时，调用对应的导出工具交付，不要只在回答里描述。
 - 完成后用一两句中文告诉用户结果。"""
 
+_ASK_USER_HINT = (
+    "\n- 请求缺少完成任务所需的关键信息（比如没说是哪个部门、哪个月）时，"
+    "先用 ask_user 工具向用户提问，不要自己猜测或假设一个取值。"
+)
 
-def slow_path_system_prompt(today: date) -> str:
-    return _SYSTEM_PROMPT.format(today=today.isoformat())
+
+def slow_path_system_prompt(today: date, *, can_ask_user: bool = False) -> str:
+    prompt = _SYSTEM_PROMPT.format(today=today.isoformat())
+    return prompt + _ASK_USER_HINT if can_ask_user else prompt
 
 
 @dataclass(frozen=True)
@@ -54,8 +70,11 @@ class SlowPath:
         recorder: TraceRecorder,
         meter: Meter,
         emit: Emit,
+        clarify: ClarificationResponder | None = None,
     ) -> SlowPathResult:
         specs = [ToolSpec(tool.name, tool.description, tool.parameters) for tool in host.tools]
+        if clarify is not None:
+            specs.append(ASK_USER_SPEC)
         messages = [
             ChatMessage(role="system", content=system_prompt),
             ChatMessage(role="user", content=request_text),
@@ -89,7 +108,10 @@ class SlowPath:
             for call in response.tool_calls:
                 args = _args_for_record(call)
                 recorder.tool_call(call.name, args)
-                result = self._call_tool(host, call)
+                if call.name == ASK_USER_TOOL and clarify is not None:
+                    result = self._ask_user(call, clarify, request_text, meter, emit)
+                else:
+                    result = self._call_tool(host, call)
                 content = result.content()
                 recorder.tool_result(call.name, result.ok, content)
                 emit(
@@ -120,6 +142,44 @@ class SlowPath:
                 latency_ms=0,
             )
         return host.call(call.name, call.arguments)
+
+    @staticmethod
+    def _ask_user(
+        call: ToolCall,
+        clarify: ClarificationResponder,
+        request_text: str,
+        meter: Meter,
+        emit: Emit,
+    ) -> ToolResult:
+        """慢通道自己的反问工具：问同一个回答方，回答作为工具结果交还模型。"""
+        question = (call.arguments or {}).get("question")
+        if not isinstance(question, str) or not question.strip():
+            return ToolResult(
+                tool=ASK_USER_TOOL,
+                ok=False,
+                output=None,
+                error="ask_user 需要一个非空的 question 参数",
+                latency_ms=0,
+            )
+        emit("clarification_asked", {"source": "slow_path", "question": question})
+        try:
+            answer = clarify.answer(question)
+        except ClarificationError as exc:
+            return ToolResult(
+                tool=ASK_USER_TOOL, ok=False, output=None, error=str(exc), latency_ms=0
+            )
+        superfluous = is_superfluous(answer, request_text)
+        meter.record_clarification(superfluous=superfluous)
+        emit(
+            "clarification_answered",
+            {
+                "source": "slow_path",
+                "question": question,
+                "answer": answer,
+                "superfluous": superfluous,
+            },
+        )
+        return ToolResult(tool=ASK_USER_TOOL, ok=True, output=answer, error=None, latency_ms=0)
 
 
 def _args_for_record(call: ToolCall) -> dict[str, Any]:

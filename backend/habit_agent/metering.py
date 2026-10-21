@@ -48,6 +48,10 @@ class PerRequestCost:
     jev_calls: int = 0
     jev_input_tokens: int = 0
     jev_ms: int = 0
+    clarifications: int = 0
+    """反问次数（DESIGN 16）。"""
+    superfluous_clarifications: int = 0
+    """其中对不缺参数的请求发起的多余反问数。"""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -65,6 +69,8 @@ class Meter:
         self._jev_calls = 0
         self._jev_input_tokens = 0
         self._jev_ms = 0
+        self._clarifications = 0
+        self._superfluous_clarifications = 0
 
     def record_llm(self, usage: TokenUsage, latency_ms: int) -> None:
         self._llm_calls += 1
@@ -80,6 +86,12 @@ class Meter:
         self._jev_input_tokens += input_tokens
         self._jev_ms += latency_ms
 
+    def record_clarification(self, *, superfluous: bool) -> None:
+        """一次反问拿到了回答。`superfluous` 表示这次反问对不缺参数的请求发起。"""
+        self._clarifications += 1
+        if superfluous:
+            self._superfluous_clarifications += 1
+
     def snapshot(self, total_ms: int) -> PerRequestCost:
         return PerRequestCost(
             llm_calls=self._llm_calls,
@@ -91,4 +103,6 @@ class Meter:
             jev_calls=self._jev_calls,
             jev_input_tokens=self._jev_input_tokens,
             jev_ms=self._jev_ms,
+            clarifications=self._clarifications,
+            superfluous_clarifications=self._superfluous_clarifications,
         )

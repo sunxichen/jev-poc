@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from habit_agent.agent import HabitAgent, Request, RequestResult
+from habit_agent.clarification import PrefilledResponder, SimulatedUser
 from habit_agent.decision import (
     DecisionClient,
     DecisionError,
@@ -55,6 +56,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--sample", action="store_true", help="用 S1 参数采样器和请求模板生成请求")
     run.add_argument("--seed", type=int, default=0, help="--sample 的随机种子")
     run.add_argument("--count", type=int, default=1, help="--sample 生成的请求条数")
+    run.add_argument(
+        "--answer",
+        action="append",
+        default=[],
+        help="反问的预填回答，按反问顺序给出（没有 --answer 时用 --truth 当模拟用户）",
+    )
     run.add_argument("--workdir", type=Path, help="运行目录（默认 runtime/cli）")
     run.add_argument("--quiet", action="store_true", help="不打印逐步过程")
     run.add_argument(
@@ -126,7 +133,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"请求：{text}")
             if truth is not None:
                 print(f"真实参数：{json.dumps(truth, ensure_ascii=False)}")
-            result = agent.handle(Request(text=text, scenario=args.scenario, truth=truth))
+            if args.answer:
+                clarify: PrefilledResponder | SimulatedUser | None = PrefilledResponder(
+                    list(args.answer)
+                )
+            else:
+                clarify = SimulatedUser(truth) if truth is not None else None
+            result = agent.handle(
+                Request(text=text, scenario=args.scenario, truth=truth), clarify=clarify
+            )
             _print_result(result)
             results.append(result)
     except LLMError as exc:
@@ -178,6 +193,11 @@ def _print_event(event: Event) -> None:
     elif event.type == "fallback":
         disabled = "（技能已停用）" if data["skill_disabled"] else ""
         print(f"[快通道] 回退：{data['reason']} · {data['detail'][:300]}{disabled}")
+    elif event.type == "clarification_asked":
+        print(f"[反问] {data['question']}")
+    elif event.type == "clarification_answered":
+        mark = "（多余反问）" if data["superfluous"] else ""
+        print(f"[反问] 回答：{data['answer']}{mark}")
     elif event.type == "forge_started":
         if data["operation"] == "repair":
             print(f"[技能工坊] 开始修复 {data['skill']}（依据 {data['trace_id']}）")
@@ -267,6 +287,10 @@ def _print_result(result: RequestResult) -> None:
         f" · 模型耗时 {cost.llm_ms} ms · 工具 {cost.tool_calls} 次 {cost.tool_ms} ms"
         f" · Jev {cost.jev_calls} 次 {cost.jev_ms} ms · 总耗时 {cost.total_ms} ms"
     )
+    if cost.clarifications:
+        print(
+            f"反问：{cost.clarifications} 次（其中多余反问 {cost.superfluous_clarifications} 次）"
+        )
     usage = result.fast.usage if result.fast is not None else None
     if usage is not None:
         stats = usage.stats

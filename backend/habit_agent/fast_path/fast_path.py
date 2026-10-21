@@ -2,7 +2,9 @@
 
 1. 一次 Jev 调用：D1（全部启用技能 + "以上都不匹配"，选项描述含不适用描述）和全部启用
    技能的 D2 前置条件。状态按 D1、D2 的帧组装后取并集，含规则预解析结果和环境事实。
-2. 参数填充：规则解析 → D3 → param_filler 模型 → schema 校验（见 `params.py`）。
+2. 参数填充：规则解析 → D3 → param_filler 模型 → schema 校验（见 `params.py`）。缺必填参数
+   时按配置反问（默认）或以 `param_missing` 回退；反问的回答拼接到原请求后只重新填参数，
+   已选中的技能不变（DESIGN 7.2、ADR-0010）。
 3. 在子进程沙箱里执行技能脚本。
 4. D4 结果确认。
 
@@ -17,6 +19,13 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal
 
+from habit_agent.clarification import (
+    ClarificationError,
+    ClarificationResponder,
+    append_clarification,
+    clarification_question,
+    is_superfluous,
+)
 from habit_agent.decision import (
     Decision,
     DecisionClient,
@@ -27,7 +36,7 @@ from habit_agent.decision import (
 )
 from habit_agent.events import EventType
 from habit_agent.executor import ExecResult, SkillExecutor
-from habit_agent.fast_path.params import FilledParam, ParamFiller
+from habit_agent.fast_path.params import FilledParam, ParamFill, ParamFiller
 from habit_agent.fast_path.questions import (
     NO_MATCH,
     match_question,
@@ -84,6 +93,7 @@ class FastPath:
         executor: SkillExecutor,
         clock: Clock,
         now: WallClock,
+        on_missing_param: Literal["ask_user", "fallback"] = "ask_user",
     ):
         self._decisions = decisions
         self._library = library
@@ -91,6 +101,7 @@ class FastPath:
         self._executor = executor
         self._clock = clock
         self._now = now
+        self._on_missing_param = on_missing_param
         self._filler = ParamFiller(llm=llm, model=param_model, decisions=decisions)
 
     def run(
@@ -104,8 +115,9 @@ class FastPath:
         recorder: TraceRecorder,
         meter: Meter,
         emit: Emit,
+        clarify: ClarificationResponder | None = None,
     ) -> FastPathReport:
-        run = _Run(self, request_text, request_id, today, recorder, meter, emit)
+        run = _Run(self, request_text, request_id, today, recorder, meter, emit, clarify)
         recorder.request(request_text)
         return run.execute(parsed, facts)
 
@@ -125,6 +137,7 @@ class _Run:
         recorder: TraceRecorder,
         meter: Meter,
         emit: Emit,
+        clarify: ClarificationResponder | None,
     ):
         self._o = owner
         self._text = request_text
@@ -133,6 +146,7 @@ class _Run:
         self._recorder = recorder
         self._meter = meter
         self._emit = emit
+        self._clarify = clarify
         self._decisions: list[Decision] = []
         self._skill: SkillVersion | None = None
         self._params: tuple[FilledParam, ...] = ()
@@ -145,22 +159,16 @@ class _Run:
             return selected
         skill = self._skill = selected
 
-        fill = self._o._filler.fill(
-            skill,
-            self._text,
-            today=self._today,
-            request_id=self._request_id,
-            recorder=self._recorder,
-            meter=self._meter,
-            emit=self._emit,
-        )
-        self._decisions += fill.decisions
-        self._params = fill.params
+        fill = self._fill(skill, self._text)
+        clarified: str | None = None
+        if fill.missing:
+            clarified = self._clarify_missing(skill, fill.missing)
+            if clarified is not None:
+                fill = self._fill(skill, clarified)  # 只重新填参数，技能不变
         if fill.missing:
             usage = self._o._record_use(skill.name, "param_failed")
-            return self._fallback(
-                "param_missing", "缺少必填参数：" + "、".join(fill.missing), usage
-            )
+            prefix = "反问之后仍缺少必填参数" if clarified is not None else "缺少必填参数"
+            return self._fallback("param_missing", f"{prefix}：" + "、".join(fill.missing), usage)
         if fill.errors:
             usage = self._o._record_use(skill.name, "param_failed")
             return self._fallback("param_invalid", "；".join(fill.errors), usage)
@@ -207,6 +215,53 @@ class _Run:
             artifacts=host.artifacts,
         )
         return self._report(hit=True, outcome=outcome, usage=usage)
+
+    def _fill(self, skill: SkillVersion, request_text: str) -> ParamFill:
+        """跑一次参数填充（规则 → D3 → 生成模型 → schema 校验）。"""
+        fill = self._o._filler.fill(
+            skill,
+            request_text,
+            today=self._today,
+            request_id=self._request_id,
+            recorder=self._recorder,
+            meter=self._meter,
+            emit=self._emit,
+        )
+        self._decisions += fill.decisions
+        self._params = fill.params
+        return fill
+
+    def _clarify_missing(self, skill: SkillVersion, missing: Sequence[str]) -> str | None:
+        """缺必填参数时反问一次（默认）；配置为 fallback 或没有回答方时返回 None。"""
+        if self._o._on_missing_param != "ask_user" or self._clarify is None:
+            return None
+        properties = skill.params_schema.get("properties") or {}
+        question = clarification_question(missing, properties)
+        self._emit(
+            "clarification_asked",
+            {
+                "source": "fast_path",
+                "question": question,
+                "skill": skill.name,
+                "params": list(missing),
+            },
+        )
+        try:
+            answer = self._clarify.answer(question)
+        except ClarificationError:
+            return None
+        superfluous = is_superfluous(answer, self._text)
+        self._meter.record_clarification(superfluous=superfluous)
+        self._emit(
+            "clarification_answered",
+            {
+                "source": "fast_path",
+                "question": question,
+                "answer": answer,
+                "superfluous": superfluous,
+            },
+        )
+        return append_clarification(self._text, answer)
 
     def _select(
         self, skills: list[SkillVersion], parsed: Mapping[str, str], facts: Sequence[str]

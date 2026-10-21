@@ -9,6 +9,7 @@
 """
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -34,6 +35,8 @@ class AgentConfig(BaseModel):
     """技能脚本在子进程中的执行时限（DESIGN 8.4）。"""
     forge_max_retries: int = 2
     """技能工坊生成或验证失败后，带着错误重试的次数。"""
+    on_missing_param: Literal["ask_user", "fallback"] = "ask_user"
+    """快通道缺必填参数时的行为（DESIGN 7.2）：反问，或以 param_missing 回退。"""
 
 
 class Settings(BaseSettings):

@@ -26,6 +26,8 @@ EventType = Literal[
     "script_started",
     "script_finished",
     "fallback",
+    "clarification_asked",
+    "clarification_answered",
 ]
 
 
