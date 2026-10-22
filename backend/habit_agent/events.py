@@ -14,6 +14,7 @@ EventType = Literal[
     "request_received",
     "llm_step",
     "tool_step",
+    "context_pruned",
     "metrics_updated",
     "forge_started",
     "forge_step",

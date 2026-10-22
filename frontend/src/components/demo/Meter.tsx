@@ -2,7 +2,7 @@ import { motion } from "framer-motion"
 
 import { SectionTitle } from "@/components/demo/primitives"
 import type { RequestView } from "@/lib/demo-state"
-import { formatPercent, meterCards, savings, type Reference } from "@/lib/demo-view"
+import { formatPercent, meterCards, pruningSentence, pruningSummary, savings, type Reference } from "@/lib/demo-view"
 
 export function MeterPanel({
   request,
@@ -13,6 +13,7 @@ export function MeterPanel({
 }) {
   const cards = meterCards(request)
   const saved = savings(request, reference)
+  const pruning = pruningSummary(request)
   return (
     <section className="mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-6 border-t border-line pt-5">
       <div>
@@ -35,6 +36,7 @@ export function MeterPanel({
         ) : (
           <div className="mt-3 text-small text-stone">处理完成后显示</div>
         )}
+        {pruning ? <div className="mt-3 text-tiny text-warm">{pruningSentence(pruning)}</div> : null}
         {saved ? (
           <div className="mt-4 flex flex-col gap-2">
             <SavingBar label="token" ratio={saved.tokenSaved} />

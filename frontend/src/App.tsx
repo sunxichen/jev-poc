@@ -34,6 +34,8 @@ export default function App() {
           onSubmit={submitRequest}
           fastPath={controls.switches?.fast_path ?? null}
           onToggleFastPath={() => void controls.toggleFastPath()}
+          pruning={controls.switches?.pruning ?? null}
+          onTogglePruning={() => void controls.togglePruning()}
         />
         <ConclusionBar conclusion={verdict(state)} />
         <nav className="flex items-center gap-1 border-b border-line px-5 py-1.5 text-small">

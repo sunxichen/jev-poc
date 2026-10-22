@@ -97,7 +97,10 @@ class EnvChangeBody(BaseModel):
 
 
 class SwitchesBody(BaseModel):
-    fast_path: bool
+    """没给的开关保持不变。"""
+
+    fast_path: bool | None = None
+    pruning: bool | None = None
 
 
 class StartEvalBody(BaseModel):
@@ -272,7 +275,7 @@ def create_app(
 
     @app.put("/api/switches")
     def set_switches(body: SwitchesBody) -> dict[str, bool]:
-        return demo.set_switches(fast_path=body.fast_path)
+        return demo.set_switches(fast_path=body.fast_path, pruning=body.pruning)
 
     # ---------------------------------------------------------------- 技能库
 

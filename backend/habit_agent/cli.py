@@ -207,6 +207,12 @@ def _print_event(event: Event) -> None:
         print(
             f"    {data['tool']}：{status}（{data['output_chars']} 字符，{data['latency_ms']} ms）"
         )
+    elif event.type == "context_pruned":
+        print(
+            f"    入口裁剪：存档 {len(data['archived'])} 段 · 折叠 {data['folded_lines']} 行"
+            f" · {data['original_chars']} → {data['pruned_chars']} 字符"
+            f"（少 ≈{data['saved_tokens']} token）"
+        )
     elif event.type == "param_filled":
         source = _FILL_SOURCES[data["source"]]
         if data["prob"] is not None:

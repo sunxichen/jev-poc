@@ -111,6 +111,16 @@ class StagedEffectData(_Model):
     summary: str
 
 
+class ArchivedBlobData(_Model):
+    """入口裁剪移出的一段：存档 id 和它在工具输出文本视图里的行号范围。"""
+
+    blob_id: str
+    first_line: int
+    last_line: int
+    lines: int
+    chars: int
+
+
 class RegressionCaseResultData(_Model):
     source_trace: str
     ok: bool
@@ -153,6 +163,28 @@ class CheckData(_Model):
 
     verdict: Verdict
     reasons: list[str]
+
+
+class ContextPrunedData(_RequestScoped):
+    """入口裁剪（D7）处理了一次超过阈值的工具输出：在同一 step 的 tool_step 之前发出，只在
+    开关打开时出现；全部保留时 `archived` 为空、`folded_lines` 为 0、`saved_tokens` 为 0。
+    `saved_tokens`：这段输出少进上下文的估算 token（`original_tokens - pruned_tokens`，
+    按字符估算）；之后每轮模型调用都少带这么多。`asked`：问了 D7 的块数；
+    `archived`：移出并存档的段（相邻的块合并）；`folded_lines`：被折叠掉的重复行数；
+    `forced_lines`：按报错关键词强制保留的行数。"""
+
+    step: int
+    tool: str
+    original_chars: int
+    pruned_chars: int
+    original_tokens: int
+    pruned_tokens: int
+    saved_tokens: int
+    chunks: int
+    asked: int
+    archived: list[ArchivedBlobData]
+    folded_lines: int
+    forced_lines: int
 
 
 class MetricsUpdatedData(_RequestScoped):
@@ -556,6 +588,7 @@ EVENT_SCHEMAS: dict[EventType, type[_Model]] = {
     "request_received": RequestReceivedData,
     "llm_step": LlmStepData,
     "tool_step": ToolStepData,
+    "context_pruned": ContextPrunedData,
     "metrics_updated": MetricsUpdatedData,
     "forge_started": ForgeStartedData,
     "forge_step": ForgeStepData,

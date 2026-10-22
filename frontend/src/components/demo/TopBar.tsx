@@ -32,6 +32,8 @@ export function TopBar({
   onSubmit,
   fastPath,
   onToggleFastPath,
+  pruning,
+  onTogglePruning,
 }: {
   busy: BusyView
   connected: boolean
@@ -39,6 +41,9 @@ export function TopBar({
   /** 快通道开关；还没读到时为 null。 */
   fastPath: boolean | null
   onToggleFastPath: () => void
+  /** 入口裁剪开关；还没读到时为 null。 */
+  pruning: boolean | null
+  onTogglePruning: () => void
 }) {
   const [text, setText] = useState("")
   const [message, setMessage] = useState<string | null>(null)
@@ -93,9 +98,20 @@ export function TopBar({
         >
           快通道 {fastPath ? <span className="text-brand">●</span> : <span className="text-silver">○</span>}
         </button>
-        <span title="开关在后续版本开放" className="cursor-not-allowed">
-          入口裁剪 <span className="text-silver">○</span>
-        </span>
+        <button
+          type="button"
+          onClick={onTogglePruning}
+          disabled={pruning === null}
+          aria-pressed={pruning ?? false}
+          title={
+            pruning
+              ? "关掉后工具输出原样交给大模型（从下一条请求起生效）"
+              : "打开后慢通道的长工具输出先由 Jev 逐块判断，无关的块存档、留指针（从下一条请求起生效）"
+          }
+          className={cn("rounded-sm px-1.5 py-px hover:bg-sand", pruning === null && "cursor-not-allowed opacity-60")}
+        >
+          入口裁剪 {pruning ? <span className="text-brand">●</span> : <span className="text-silver">○</span>}
+        </button>
         <button
           type="button"
           onClick={nextScale}

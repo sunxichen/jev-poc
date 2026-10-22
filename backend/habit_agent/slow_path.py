@@ -5,6 +5,9 @@
 
 注入反问回答方时，工具列表里会多一个不属于任何场景的 `ask_user` 工具（ADR-0010），
 与快通道共用同一个回答方。
+
+注入入口裁剪器时（DESIGN 11），工具输出先经它裁剪再进入上下文，工具列表里多一个
+`expand` 取回工具；轨迹里仍记录工具输出原文。没有裁剪器时行为与之前完全一致。
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from habit_agent.clarification import (
 from habit_agent.events import EventType
 from habit_agent.llm import ChatMessage, LLMClient, ModelConfig, ToolCall, ToolSpec
 from habit_agent.metering import Meter
+from habit_agent.pruning import EXPAND_HINT, EXPAND_SPEC, EXPAND_TOOL, ContextPruner
 from habit_agent.tools_sdk import ToolHost, ToolResult
 from habit_agent.trace import TraceRecorder
 
@@ -43,9 +47,15 @@ _ASK_USER_HINT = (
 )
 
 
-def slow_path_system_prompt(today: date, *, can_ask_user: bool = False) -> str:
+def slow_path_system_prompt(
+    today: date, *, can_ask_user: bool = False, can_expand: bool = False
+) -> str:
     prompt = _SYSTEM_PROMPT.format(today=today.isoformat())
-    return prompt + _ASK_USER_HINT if can_ask_user else prompt
+    if can_ask_user:
+        prompt += _ASK_USER_HINT
+    if can_expand:
+        prompt += EXPAND_HINT
+    return prompt
 
 
 @dataclass(frozen=True)
@@ -71,10 +81,13 @@ class SlowPath:
         meter: Meter,
         emit: Emit,
         clarify: ClarificationResponder | None = None,
+        pruner: ContextPruner | None = None,
     ) -> SlowPathResult:
         specs = [ToolSpec(tool.name, tool.description, tool.parameters) for tool in host.tools]
         if clarify is not None:
             specs.append(ASK_USER_SPEC)
+        if pruner is not None:
+            specs.append(EXPAND_SPEC)
         messages = [
             ChatMessage(role="system", content=system_prompt),
             ChatMessage(role="user", content=request_text),
@@ -107,13 +120,22 @@ class SlowPath:
 
             for call in response.tool_calls:
                 args = _args_for_record(call)
-                recorder.tool_call(call.name, args)
-                if call.name == ASK_USER_TOOL and clarify is not None:
-                    result = self._ask_user(call, clarify, request_text, meter, emit)
+                if pruner is not None and call.name == EXPAND_TOOL:
+                    # 取回存档只是把移出的内容还给上下文，不是任务的一步，不进轨迹
+                    result = pruner.expand(call.arguments)
+                    content = result.content()
                 else:
-                    result = self._call_tool(host, call)
-                content = result.content()
-                recorder.tool_result(call.name, result.ok, content)
+                    recorder.tool_call(call.name, args)
+                    if call.name == ASK_USER_TOOL and clarify is not None:
+                        result = self._ask_user(call, clarify, request_text, meter, emit)
+                    else:
+                        result = self._call_tool(host, call)
+                    content = result.content()
+                    recorder.tool_result(call.name, result.ok, content)
+                    if pruner is not None and call.name != ASK_USER_TOOL:
+                        content = pruner.admit(
+                            step=step, tool=call.name, args=args, content=content
+                        )
                 emit(
                     "tool_step",
                     {

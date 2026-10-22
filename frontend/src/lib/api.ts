@@ -27,7 +27,7 @@ export type ScriptState = {
   done: boolean
 }
 
-export type Switches = { fast_path: boolean }
+export type Switches = { fast_path: boolean; pruning: boolean }
 
 export async function call<T>(method: string, path: string, body?: unknown): Promise<ApiResult<T>> {
   let response: Response
@@ -85,7 +85,7 @@ export function fetchSwitches(): Promise<ApiResult<Switches>> {
   return call("GET", "/api/switches")
 }
 
-export function updateSwitches(switches: Switches): Promise<ApiResult<Switches>> {
+export function updateSwitches(switches: Partial<Switches>): Promise<ApiResult<Switches>> {
   return call("PUT", "/api/switches", switches)
 }
 

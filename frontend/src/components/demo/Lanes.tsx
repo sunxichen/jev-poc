@@ -16,6 +16,7 @@ import {
   fastTotals,
   formatSeconds,
   formatTokens,
+  prunedLabel,
   slowClarification,
   slowReference,
   slowTotals,
@@ -82,6 +83,7 @@ function emptyRows(): StageRow[] {
       fast: null,
       slow: [],
       clarifications: [],
+      pruning: [],
       cost: null,
       check: null,
       forge: null,
@@ -375,6 +377,7 @@ function SlowRoundView({ round, request }: { round: SlowRound; request: RequestV
         if (clarification) {
           return <ClarificationBubble key={index} clarification={clarification} settled={call.ok !== null} />
         }
+        const pruned = request ? prunedFor(request, round, index) : null
         return (
         <div key={index} className="mt-0.5">
           <div className="truncate font-mono text-tiny text-olive">
@@ -383,11 +386,19 @@ function SlowRoundView({ round, request }: { round: SlowRound; request: RequestV
           {call.ok === false ? (
             <div className="text-tiny text-warm">✕ 报错：{truncate(call.error ?? "", 100)}</div>
           ) : null}
+          {pruned ? <div className="text-tiny text-brand">{prunedLabel(pruned)}</div> : null}
         </div>
         )
       })}
     </div>
   )
+}
+
+/** 这一轮第 `index` 个工具调用对应的入口裁剪记录（同一轮里同名工具按出现顺序对应）。 */
+function prunedFor(request: RequestView, round: SlowRound, index: number) {
+  const name = round.calls[index].name
+  const nth = round.calls.slice(0, index).filter((call) => call.name === name).length
+  return request.pruning.filter((p) => p.step === round.step && p.tool === name)[nth] ?? null
 }
 
 function formatValue(value: unknown): string {

@@ -6,6 +6,7 @@ export const EVENT_TYPES = [
   "request_received",
   "llm_step",
   "tool_step",
+  "context_pruned",
   "metrics_updated",
   "forge_started",
   "forge_step",
@@ -32,6 +33,15 @@ export const EVENT_TYPES = [
 ] as const
 
 export type EventType = (typeof EVENT_TYPES)[number]
+
+/** 入口裁剪移出的一段：存档 id 和它在工具输出文本视图里的行号范围。 */
+export interface ArchivedBlobData {
+  blob_id: string
+  first_line: number
+  last_line: number
+  lines: number
+  chars: number
+}
 
 /** 演示服务的忙碌状态。`activity`：request 处理请求中，forge 技能工坊工作中。 开始忙碌时还不知道 request_id，所以可以为空；`error` 是请求异常结束时的说明。 */
 export interface BusyChangedData {
@@ -63,6 +73,23 @@ export interface ClarificationAskedData {
   question: string
   skill?: string | null
   params?: string[] | null
+}
+
+/** 入口裁剪（D7）处理了一次超过阈值的工具输出：在同一 step 的 tool_step 之前发出，只在 开关打开时出现；全部保留时 `archived` 为空、`folded_lines` 为 0、`saved_tokens` 为 0。 `saved_tokens`：这段输出少进上下文的估算 token（`original_tokens - pruned_tokens`， 按字符估算）；之后每轮模型调用都少带这么多。`asked`：问了 D7 的块数； `archived`：移出并存档的段（相邻的块合并）；`folded_lines`：被折叠掉的重复行数； `forced_lines`：按报错关键词强制保留的行数。 */
+export interface ContextPrunedData {
+  request_id: string
+  step: number
+  tool: string
+  original_chars: number
+  pruned_chars: number
+  original_tokens: number
+  pruned_tokens: number
+  saved_tokens: number
+  chunks: number
+  asked: number
+  archived: ArchivedBlobData[]
+  folded_lines: number
+  forced_lines: number
 }
 
 /** 单次成本（`PerRequestCost.to_dict()`）。 */
@@ -501,6 +528,7 @@ export type EventDataMap = {
   request_received: RequestReceivedData
   llm_step: LlmStepData
   tool_step: ToolStepData
+  context_pruned: ContextPrunedData
   metrics_updated: MetricsUpdatedData
   forge_started: ForgeStartedData
   forge_step: ForgeStepData

@@ -107,14 +107,24 @@ D6:
         reason: 技能脚本只摘出调用的工具名（在 skills 里），不审阅代码
 
 D7:
+  # 入口裁剪（DESIGN 11）：只有界面上的「入口裁剪」开关打开（默认关闭，AgentConfig.pruning_enabled）
+  # 时才会提问。慢通道的长工具输出按块切分，每块问一次"这一段对完成当前任务是否仍然需要？"。
+  # 判定通过 = 保留；yes 概率低于阈值才把这一块移出上下文（"yes < 0.30 才移出"）。
+  # 含报错关键词的行和完全重复的行由代码按规则处理，不交给 Jev。
   name: tool.admission
-  mode: "off"
+  mode: "active"
   primitive: noul
   threshold: 0.30
   frame:
     include:
       task: {max_chars: 1000}
+      tool: {max_chars: 300}
+      position: {max_chars: 100}
       chunk: {max_chars: 4000}
     exclude:
       - field: chat_history
         reason: 只按当前任务目标判断这一块是否仍然需要
+      - field: other_chunks
+        reason: 每块单独判断，其他块的内容会带来干扰；块的位置由 position 说明
+      - field: thought
+        reason: 不看模型这一轮的思考，只按用户的任务判断，避免被模型的中间推理带偏

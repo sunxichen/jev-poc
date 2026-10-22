@@ -14,7 +14,7 @@ import type {
   SlowRound,
   StageId,
 } from "@/lib/demo-state"
-import type { CostData, FallbackData, ForgeFinishedData } from "@/lib/events.generated"
+import type { ContextPrunedData, CostData, FallbackData, ForgeFinishedData } from "@/lib/events.generated"
 
 export const STAGES: { id: StageId; label: string }[] = [
   { id: "understand", label: "理解请求" },
@@ -291,6 +291,54 @@ export function meterCards(request: RequestView): MeterCard[] | null {
       sub: cost.jev_calls > 0 ? "认出 / 填参 / 核对" : "没用到",
     },
   ]
+}
+
+/** 一次工具输出被入口裁剪改动后的简述，挂在慢通道那次工具调用下面。 */
+export function prunedLabel(pruned: ContextPrunedData): string {
+  if (pruned.archived.length === 0 && pruned.folded_lines === 0) {
+    return `入口裁剪：Jev 看了 ${pruned.asked} 块，都和任务有关，原样保留`
+  }
+  const parts = [`少 ≈${formatTokens(pruned.saved_tokens)} token`]
+  if (pruned.archived.length > 0) parts.push(`存档 ${pruned.archived.length} 段`)
+  if (pruned.folded_lines > 0) parts.push(`折叠重复 ${pruned.folded_lines} 行`)
+  if (pruned.forced_lines > 0) parts.push(`保留报错 ${pruned.forced_lines} 行`)
+  return `入口裁剪：${parts.join(" · ")}`
+}
+
+export type PruningSummary = {
+  outputs: number
+  /** 问了 D7 的块数。 */
+  asked: number
+  savedTokens: number
+  archived: number
+  folded: number
+  expanded: number
+}
+
+/** 本次请求入口裁剪的合计；没有裁剪过任何输出时为 null（开关关闭时一定是 null）。 */
+export function pruningSummary(request: RequestView): PruningSummary | null {
+  if (request.pruning.length === 0) return null
+  const expanded = request.slow
+    .flatMap((round) => round.calls)
+    .filter((call) => call.name === "expand" && call.ok === true).length
+  return {
+    outputs: request.pruning.length,
+    asked: request.pruning.reduce((sum, p) => sum + p.asked, 0),
+    savedTokens: request.pruning.reduce((sum, p) => sum + p.saved_tokens, 0),
+    archived: request.pruning.reduce((sum, p) => sum + p.archived.length, 0),
+    folded: request.pruning.reduce((sum, p) => sum + p.folded_lines, 0),
+    expanded,
+  }
+}
+
+export function pruningSentence(summary: PruningSummary): string {
+  if (summary.archived === 0 && summary.folded === 0) {
+    return `入口裁剪：Jev 看了 ${summary.asked} 块，都和任务有关，原样保留，这次没有省下 token`
+  }
+  const parts = [`存档 ${summary.archived} 段`]
+  if (summary.folded > 0) parts.push(`折叠重复 ${summary.folded} 行`)
+  parts.push(summary.expanded > 0 ? `取回 ${summary.expanded} 次` : "没有取回")
+  return `入口裁剪：${summary.outputs} 次工具输出少进上下文 ≈${formatTokens(summary.savedTokens)} token（${parts.join(" · ")}）`
 }
 
 export type Conclusion = { headline: string; detail: string; tone: "idle" | "running" | "result" }

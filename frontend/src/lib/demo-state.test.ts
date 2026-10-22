@@ -7,6 +7,9 @@ import {
   fastTotals,
   forgeSentence,
   meterCards,
+  prunedLabel,
+  pruningSentence,
+  pruningSummary,
   savings,
   slowClarification,
   slowReference,
@@ -491,5 +494,108 @@ describe("事件流的健壮性", () => {
 
   it("还没有请求时给出引导文案", () => {
     expect(conclusion(initialDemoState).tone).toBe("idle")
+  })
+})
+
+describe("入口裁剪：D7 判定与裁剪记录", () => {
+  const id = "req_0001"
+  function pruned(): EventScript {
+    const script = new EventScript()
+    script.busy("request").emit("request_received", { request_id: id, text: "列出华东区9月的全部订单明细", scenario: null })
+    script.emit("llm_step", {
+      request_id: id,
+      step: 1,
+      model: "deepseek-flash",
+      content: null,
+      tool_calls: [{ name: "query_sql", args: { sql: "SELECT ..." } }],
+      input_tokens: 1000,
+      output_tokens: 50,
+      cached_tokens: 0,
+      latency_ms: 100,
+    })
+    script.emit("decision_made", decision(id, "D7.tool.admission", "D7", { yes: 0.05 }, "no", 0.3, 250))
+    script.emit("decision_made", decision(id, "D7.tool.admission", "D7", { yes: 0.9 }, "yes", 0.3, 250))
+    script.emit("context_pruned", {
+      request_id: id,
+      step: 1,
+      tool: "query_sql",
+      original_chars: 6456,
+      pruned_chars: 1401,
+      original_tokens: 1698,
+      pruned_tokens: 448,
+      saved_tokens: 1250,
+      chunks: 3,
+      asked: 2,
+      archived: [{ blob_id: "blob_1", first_line: 1, last_line: 55, lines: 55, chars: 4024 }],
+      folded_lines: 58,
+      forced_lines: 1,
+    })
+    script.emit("tool_step", {
+      request_id: id,
+      step: 1,
+      tool: "query_sql",
+      args: { sql: "SELECT ..." },
+      ok: true,
+      error: null,
+      output_preview: "[已存档 #blob_1：…]",
+      output_chars: 1401,
+      latency_ms: 20,
+    })
+    script.emit("llm_step", {
+      request_id: id,
+      step: 2,
+      model: "deepseek-flash",
+      content: null,
+      tool_calls: [{ name: "expand", args: { blob_id: "blob_1" } }],
+      input_tokens: 1500,
+      output_tokens: 50,
+      cached_tokens: 0,
+      latency_ms: 100,
+    })
+    script.emit("tool_step", {
+      request_id: id,
+      step: 2,
+      tool: "expand",
+      args: { blob_id: "blob_1" },
+      ok: true,
+      error: null,
+      output_preview: "...",
+      output_chars: 4024,
+      latency_ms: 0,
+    })
+    return script
+  }
+
+  it("裁剪记录挂在请求上，D7 不进快通道一栏", () => {
+    const request = current(reduceEvents(pruned().events))
+    expect(request.fast).toBeNull()
+    expect(request.phase).toBe("slow")
+    expect(request.pruning.map((p) => [p.step, p.tool, p.saved_tokens])).toEqual([[1, "query_sql", 1250]])
+    expect(request.slow[0].calls[0]).toMatchObject({ name: "query_sql", ok: true })
+  })
+
+  it("计量合计节省的 token，并标出取回次数", () => {
+    const request = current(reduceEvents(pruned().events))
+    const summary = pruningSummary(request)
+    expect(summary).toEqual({ outputs: 1, asked: 2, savedTokens: 1250, archived: 1, folded: 58, expanded: 1 })
+    expect(pruningSentence(summary!)).toBe(
+      "入口裁剪：1 次工具输出少进上下文 ≈1,250 token（存档 1 段 · 折叠重复 58 行 · 取回 1 次）",
+    )
+    expect(prunedLabel(request.pruning[0])).toBe("入口裁剪：少 ≈1,250 token · 存档 1 段 · 折叠重复 58 行 · 保留报错 1 行")
+  })
+
+  it("Jev 判定每块都要保留时，说明问过了、原样保留", () => {
+    const event = pruned().events.find((e) => e.type === "context_pruned")
+    if (event?.type !== "context_pruned") throw new Error("没有 context_pruned")
+    const kept = { ...event.data, archived: [], folded_lines: 0, forced_lines: 0, saved_tokens: 0 }
+    expect(prunedLabel(kept)).toBe("入口裁剪：Jev 看了 2 块，都和任务有关，原样保留")
+    const summary = { outputs: 1, asked: 2, savedTokens: 0, archived: 0, folded: 0, expanded: 0 }
+    expect(pruningSentence(summary)).toBe("入口裁剪：Jev 看了 2 块，都和任务有关，原样保留，这次没有省下 token")
+  })
+
+  it("没有裁剪时计量里不出现入口裁剪", () => {
+    const script = new EventScript()
+    coldStart(script)
+    expect(pruningSummary(current(reduceEvents(script.events)))).toBeNull()
   })
 })

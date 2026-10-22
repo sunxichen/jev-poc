@@ -408,8 +408,11 @@ def test_with_the_fast_path_switched_off_a_known_request_takes_the_slow_path_and
     harness.agent.handle(Request(text="统计华东区9月的销售额，做成表格", scenario="s1", truth=t1))
     client, _ = make_client(runtime_of(harness))
 
-    assert client.get("/api/switches").json() == {"fast_path": True}
-    assert client.put("/api/switches", json={"fast_path": False}).json() == {"fast_path": False}
+    assert client.get("/api/switches").json() == {"fast_path": True, "pruning": False}
+    assert client.put("/api/switches", json={"fast_path": False}).json() == {
+        "fast_path": False,
+        "pruning": False,
+    }
     with event_stream(client) as messages:
         body = {"text": "统计华南区8月的销售额，做成表格", "scenario": "s1", "truth": t2}
         assert client.post("/api/requests", json=body).status_code == 202
@@ -441,7 +444,7 @@ def test_reset_starts_a_fresh_environment_and_rewinds_the_script(tmp_path: Path)
     state = client.post("/api/reset").json()
 
     assert (state["cursor"], state["done"]) == (0, False)
-    assert client.get("/api/switches").json() == {"fast_path": True}
+    assert client.get("/api/switches").json() == {"fast_path": True, "pruning": False}
     with event_stream(client) as messages:
         [reset] = read_until_type(messages, "demo_reset")
         assert reset["data"] == {"archived_to": "demo-archive/x"}

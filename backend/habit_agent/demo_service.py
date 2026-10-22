@@ -149,6 +149,7 @@ class DemoService:
         self._worker: threading.Thread | None = None
         self._cursor = 0
         self._fast_path = True
+        self._pruning = False
 
     # ------------------------------------------------------------ 提交
 
@@ -166,7 +167,7 @@ class DemoService:
             self._append("busy_changed", self._busy_data())
             worker = threading.Thread(
                 target=self._run,
-                args=(runtime, request, self._fast_path),
+                args=(runtime, request, self._fast_path, self._pruning),
                 name="habit-agent-request",
                 daemon=True,
             )
@@ -197,13 +198,17 @@ class DemoService:
                 self._runtime = runtime
             return self._runtime
 
-    def _run(self, runtime: DemoRuntime, request: Request, fast_path: bool) -> None:
+    def _run(self, runtime: DemoRuntime, request: Request, fast_path: bool, pruning: bool) -> None:
         error: str | None = None
         try:
             # 开关关掉即基线（快通道和技能工坊都关，同评测）；打开时用 AgentConfig 的默认。
             baseline = None if fast_path else False
             runtime.agent.handle(
-                request, clarify=self._responder, fast_path=baseline, forge=baseline
+                request,
+                clarify=self._responder,
+                fast_path=baseline,
+                forge=baseline,
+                pruning=pruning,
             )
         except Exception as exc:
             logger.exception("处理请求失败")
@@ -380,19 +385,25 @@ class DemoService:
 
     def switches(self) -> dict[str, bool]:
         with self._lock:
-            return {"fast_path": self._fast_path}
+            return {"fast_path": self._fast_path, "pruning": self._pruning}
 
-    def set_switches(self, *, fast_path: bool) -> dict[str, bool]:
-        """从下一条请求起生效；正在处理的请求不受影响。"""
+    def set_switches(
+        self, *, fast_path: bool | None = None, pruning: bool | None = None
+    ) -> dict[str, bool]:
+        """从下一条请求起生效；正在处理的请求不受影响。没给的开关保持不变。"""
         with self._lock:
-            self._fast_path = fast_path
+            if fast_path is not None:
+                self._fast_path = fast_path
+            if pruning is not None:
+                self._pruning = pruning
         return self.switches()
 
     # ------------------------------------------------------------ 重置
 
     def reset(self) -> dict[str, Any]:
         """重置演示环境：归档旧环境、下次需要时重新创建运行时（新的空技能库 + 初始 mock
-        数据），剧本回到第一步，快通道打开，事件历史清空后发出 `demo_reset`。忙碌时抛 `Busy`。"""
+        数据），剧本回到第一步，快通道打开、入口裁剪关闭，事件历史清空后发出 `demo_reset`。
+        忙碌时抛 `Busy`。"""
         with self._control_lock, self._runtime_lock:
             with self._lock:
                 if self._activity is not None:
@@ -408,6 +419,7 @@ class DemoService:
                 self._history.extend(kept)
                 self._cursor = 0
                 self._fast_path = True
+                self._pruning = False
                 self._awaiting = None
                 self._append("demo_reset", {"archived_to": archived})
         return self.script_state()

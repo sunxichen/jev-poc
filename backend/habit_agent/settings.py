@@ -45,6 +45,13 @@ class AgentConfig(BaseModel):
     """关闭时所有请求直接走慢通道（基线，DESIGN 16）。"""
     forge_enabled: bool = True
     """关闭时慢通道成功后不进技能工坊。基线同时关闭两者：学到的技能不会被用到。"""
+    pruning_enabled: bool = False
+    """入口裁剪（DESIGN 11，D7）：慢通道的长工具输出按块问 D7，无关块存档。默认关闭；
+    演示服务由界面开关逐次覆盖。"""
+    pruning_min_chars: int = 4000
+    """工具输出超过这么多字符才切块。"""
+    pruning_chunk_chars: int = 1200
+    """每块的最大字符数（D7 的帧里 chunk 最多 4000 字符）。"""
 
 
 class Settings(BaseSettings):

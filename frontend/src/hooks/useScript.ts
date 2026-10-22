@@ -18,6 +18,7 @@ export type ScriptControls = {
   run: (action: () => Promise<ApiResult<ScriptState>>) => Promise<boolean>
   setMessage: (message: string | null) => void
   toggleFastPath: () => Promise<void>
+  togglePruning: () => Promise<void>
 }
 
 /**
@@ -62,5 +63,12 @@ export function useScript(state: DemoState): ScriptControls {
     else setMessage(result.message)
   }, [switches])
 
-  return { script, switches, message, run, setMessage, toggleFastPath }
+  const togglePruning = useCallback(async () => {
+    if (!switches) return
+    const result = await updateSwitches({ pruning: !switches.pruning })
+    if (result.ok) setSwitches(result.data)
+    else setMessage(result.message)
+  }, [switches])
+
+  return { script, switches, message, run, setMessage, toggleFastPath, togglePruning }
 }

@@ -1,7 +1,7 @@
 """HabitAgent 中间件主入口：处理一条请求。
 
 对外只有 `handle`（输入请求和一个可选的**反问回答方**）。内部按 Harness 的三个挂载点
-组织：请求前（快通道）、工具返回后（入口裁剪，17）、任务结束后（技能工坊）。技能库有启用
+组织：请求前（快通道）、工具返回后（入口裁剪，默认关闭）、任务结束后（技能工坊）。技能库有启用
 技能时先走快通道；命中就直接返回，回退时慢通道用新的 Tool SDK 宿主和新的轨迹从头执行。
 检查器判 pass 的慢通道轨迹交给技能工坊：快通道以 exec_error / verify_failed 回退时修复
 那个技能，否则归纳；工坊同步运行，`handle` 在它完成后才返回（ADR-0005）。
@@ -24,6 +24,7 @@ from habit_agent.forge import ForgeReport, SkillFailure, SkillForge
 from habit_agent.library import SkillLibrary
 from habit_agent.llm import LLMClient
 from habit_agent.metering import Clock, Meter, PerRequestCost, default_clock, elapsed_ms
+from habit_agent.pruning import ContextArchive, ContextPruner
 from habit_agent.rules import parse_request
 from habit_agent.scenarios import CheckResult, Outcome, ScenarioSet
 from habit_agent.settings import AgentConfig
@@ -117,6 +118,9 @@ class HabitAgent:
         )
         self._fast_path_enabled = config.fast_path_enabled
         self._forge_enabled = config.forge_enabled
+        self._pruning_enabled = config.pruning_enabled
+        self._pruning_min_chars = config.pruning_min_chars
+        self._pruning_chunk_chars = config.pruning_chunk_chars
         self._request_count = 0
 
     def handle(
@@ -126,11 +130,13 @@ class HabitAgent:
         clarify: ClarificationResponder | None = None,
         fast_path: bool | None = None,
         forge: bool | None = None,
+        pruning: bool | None = None,
     ) -> RequestResult:
-        """`fast_path` / `forge` 逐次覆盖 `AgentConfig.fast_path_enabled` / `forge_enabled`，
+        """`fast_path` / `forge` / `pruning` 逐次覆盖 `AgentConfig` 里对应的开关，
         为 None 时用配置。"""
         use_fast_path = self._fast_path_enabled if fast_path is None else fast_path
         use_forge = self._forge_enabled if forge is None else forge
+        use_pruning = self._pruning_enabled if pruning is None else pruning
         self._request_count += 1
         request_id = f"req_{self._request_count:04d}"
         started = self._clock()
@@ -171,14 +177,31 @@ class HabitAgent:
 
         host = ToolHost(self._scenarios.tools(), meter=meter, clock=self._clock)
         recorder = self._traces.new_recorder()
+        pruner: ContextPruner | None = None
+        if use_pruning:
+            trace_id = recorder.trace.trace_id
+            pruner = ContextPruner(
+                self._decisions,
+                ContextArchive(self._traces.root / "context" / trace_id),
+                task=request.text,
+                request_id=request_id,
+                trace_id=trace_id,
+                meter=meter,
+                emit=emit,
+                min_chars=self._pruning_min_chars,
+                chunk_chars=self._pruning_chunk_chars,
+            )
         slow = self._slow_path.run(
             request.text,
-            system_prompt=slow_path_system_prompt(today, can_ask_user=clarify is not None),
+            system_prompt=slow_path_system_prompt(
+                today, can_ask_user=clarify is not None, can_expand=pruner is not None
+            ),
             host=host,
             recorder=recorder,
             meter=meter,
             emit=emit,
             clarify=clarify,
+            pruner=pruner,
         )
         outcome = Outcome(answer=slow.answer, artifacts=host.artifacts)
         result = self._finish(

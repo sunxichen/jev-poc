@@ -12,6 +12,7 @@ import {
   type BusyChangedData,
   type CheckData,
   type ClarificationAskedData,
+  type ContextPrunedData,
   type CostData,
   type DecisionMadeData,
   type EffectsDiscardedData,
@@ -139,6 +140,8 @@ export type RequestView = {
   fast: FastLane | null
   slow: SlowRound[]
   clarifications: ClarificationView[]
+  /** 入口裁剪（D7）改动过的工具输出，按发生顺序；开关关闭时始终为空。 */
+  pruning: ContextPrunedData[]
   cost: CostData | null
   /** 判卷结论：请求带了场景和真实参数时才有；判 pass 才会学习。 */
   check: CheckData | null
@@ -284,6 +287,7 @@ function applyEvent(state: DemoState, event: HabitEvent): DemoState {
             fast: null,
             slow: [],
             clarifications: [],
+            pruning: [],
             cost: null,
             check: null,
             forge: null,
@@ -442,6 +446,10 @@ function applyEvent(state: DemoState, event: HabitEvent): DemoState {
         })
         return { ...r, slow }
       })
+    case "context_pruned": {
+      const { request_id: id, ...pruned } = event.data
+      return updateRequest(state, id, (r) => ({ ...r, pruning: [...r.pruning, { request_id: id, ...pruned }] }))
+    }
     case "metrics_updated":
       return updateRequest(state, event.data.request_id, (r) => ({
         ...r,
@@ -519,7 +527,8 @@ function applyDecision(
 ): RequestView {
   const view = toDecisionView(data)
   const point = data.decision_id.split(".", 1)[0]
-  if (point === "D5" || point === "D6") return request
+  // D5 / D6 属于技能工坊，D7 属于慢通道的入口裁剪（结果见 context_pruned），都不在快通道一栏
+  if (point === "D5" || point === "D6" || point === "D7") return request
   const fast = request.fast ?? emptyFastLane()
   const jevMs = sameCall ? fast.jevMs : fast.jevMs + data.latency_ms
   request = request.phase === "started" ? { ...request, phase: "fast" } : request

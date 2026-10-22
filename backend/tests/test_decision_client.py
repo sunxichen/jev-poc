@@ -60,7 +60,7 @@ def test_default_config_covers_every_decision_point() -> None:
         "D4": ("D4.result.verify", "active", "noul", 0.60),
         "D5": ("D5.trace.worth_distill", "active", "noul", 0.60),
         "D6": ("D6.skill.dedup", "active", "choice", 0.70),
-        "D7": ("D7.tool.admission", "off", "noul", 0.30),
+        "D7": ("D7.tool.admission", "active", "noul", 0.30),
     }
     assert set(points["D2"].frame.include) == {"request", "parsed", "facts"}
     assert set(points["D5"].frame.include) == {"request", "tool_sequence"}
