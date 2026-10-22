@@ -3,10 +3,8 @@
 
 from __future__ import annotations
 
-import json
 import threading
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -14,10 +12,10 @@ from fastapi.testclient import TestClient
 from habit_agent.agent import Request
 from habit_agent.app import create_app
 from habit_agent.demo_service import DemoRuntime, DemoService, RuntimeUnavailable
-from habit_agent.event_schema import EventEnvelope, validate_event
 from habit_agent.llm import ChatMessage, LLMResponse
 from habit_agent.settings import Settings
 from tests.conftest import HarnessFactory
+from tests.support.demo_client import event_stream, read_until_idle, types
 from tests.support.fake_decisions import ScriptedDecisions, noul
 from tests.support.fake_llm import Step, answer
 from tests.support.fast_path_steps import enums, match, verified
@@ -41,8 +39,6 @@ SECOND: dict[str, Any] = {
 SECOND_BODY = {"text": "请把华南部门8月的订单数整理成图表", "scenario": "s1", "truth": SECOND}
 
 HEARTBEAT_SECONDS = 0.02
-MAX_HEARTBEATS = 500
-"""读流时最多容忍的心跳数（约 10 秒），防止期望的事件一直不来时测试卡死。"""
 
 
 def make_client(harness: AgentHarness) -> tuple[TestClient, DemoService]:
@@ -51,56 +47,6 @@ def make_client(harness: AgentHarness) -> tuple[TestClient, DemoService]:
     )
     app = create_app(Settings(heartbeat_interval_seconds=HEARTBEAT_SECONDS), service=service)
     return TestClient(app), service
-
-
-@contextmanager
-def event_stream(client: TestClient) -> Iterator[Iterator[tuple[str, str | None, dict[str, Any]]]]:
-    """逐条产出 (SSE 事件名, id, JSON 载荷)。"""
-    with client.stream("GET", "/api/events") as response:
-        assert response.status_code == 200
-        assert response.headers["content-type"].startswith("text/event-stream")
-
-        def messages() -> Iterator[tuple[str, str | None, dict[str, Any]]]:
-            name: str | None = None
-            event_id: str | None = None
-            for line in response.iter_lines():
-                if line.startswith("event: "):
-                    name = line.removeprefix("event: ")
-                elif line.startswith("id: "):
-                    event_id = line.removeprefix("id: ")
-                elif line.startswith("data: "):
-                    assert name is not None
-                    yield name, event_id, json.loads(line.removeprefix("data: "))
-                    name, event_id = None, None
-
-        yield messages()
-
-
-def read_until_idle(
-    messages: Iterator[tuple[str, str | None, dict[str, Any]]], *, idle_count: int = 1
-) -> list[dict[str, Any]]:
-    """读到第 `idle_count` 次"空闲"为止，返回业务事件（不含心跳），并校验格式。"""
-    envelopes: list[dict[str, Any]] = []
-    heartbeats = 0
-    for name, event_id, payload in messages:
-        if name == "heartbeat":
-            heartbeats += 1
-            assert heartbeats < MAX_HEARTBEATS, f"等不到请求结束，已收到 {envelopes}"
-            continue
-        envelope = EventEnvelope.model_validate(payload, strict=True)
-        assert name == envelope.type
-        assert event_id == str(envelope.seq)
-        validate_event(envelope.type, envelope.data)
-        envelopes.append(payload)
-        if envelope.type == "busy_changed" and not envelope.data["busy"]:
-            idle_count -= 1
-            if idle_count == 0:
-                return envelopes
-    raise AssertionError("事件流提前结束")
-
-
-def types(envelopes: Sequence[dict[str, Any]]) -> list[str]:
-    return [envelope["type"] for envelope in envelopes]
 
 
 class Gate:

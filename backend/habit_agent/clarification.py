@@ -3,7 +3,9 @@
 回答方是一个注入的接口（输入问题，返回回答），快通道和慢通道共用同一个回答方
 （ADR-0010）。两个适配器：
 
-- `PrefilledResponder`：演示回答方。按剧本预填的回答依次作答，界面输入由 14 接入。
+- `PrefilledResponder`：演示回答方。按剧本预填的回答依次作答（CLI 用）。
+- `InteractiveResponder`：演示回答方。等演示者在界面上提交回答（演示服务用，剧本预填的
+  回答由界面带上来）。
 - `SimulatedUser`：评测时的模拟用户。按评测集里的真实参数用自然语言作答。
 
 多余反问（DESIGN 16）：对不缺参数的请求发起的反问。这里按"回答的内容是否已经出现在
@@ -13,7 +15,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+import threading
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -70,6 +73,66 @@ class PrefilledResponder:
         if not self.answers:
             raise ClarificationError(f"剧本没有为这次反问预填回答：{question}")
         return self.answers.pop(0)
+
+
+class InteractiveResponder:
+    """演示回答方（界面输入）：在处理请求的工作线程里等演示者从界面提交回答。
+
+    `answer` 会阻塞，直到 `provide` 给出回答、`cancel` 取消，或等满 `timeout_seconds`；
+    后两种情况抛 `ClarificationError`，快通道按 param_missing 回退，慢通道把失败作为工具
+    结果交还模型。剧本里的预填回答由界面带上来，所以服务端只需要这一个回答方。
+    """
+
+    def __init__(self, timeout_seconds: float):
+        self._timeout = timeout_seconds
+        self._cond = threading.Condition()
+        self._question: str | None = None
+        self._reply: str | None = None
+        self._cancelled = False
+
+    @property
+    def pending(self) -> str | None:
+        """正在等待回答的问题；没有在等时为 None。"""
+        with self._cond:
+            return self._question
+
+    def answer(self, question: str) -> str:
+        with self._cond:
+            self._question, self._reply, self._cancelled = question, None, False
+            try:
+                self._cond.notify_all()
+                self._cond.wait_for(
+                    lambda: self._reply is not None or self._cancelled, self._timeout
+                )
+                if self._reply is not None:
+                    return self._reply
+                if self._cancelled:
+                    raise ClarificationError(f"演示者取消了这次反问：{question}")
+                raise ClarificationError(
+                    f"等了 {self._timeout:g} 秒没有拿到回答，放弃这次反问：{question}"
+                )
+            finally:
+                self._question, self._reply, self._cancelled = None, None, False
+
+    def provide(self, text: str, *, wait_seconds: float = 0.0) -> bool:
+        """交上回答。`wait_seconds`：问题刚发出、工作线程还没开始等时，最多等这么久。"""
+        return self._settle(lambda: setattr(self, "_reply", text), wait_seconds)
+
+    def cancel(self, *, wait_seconds: float = 0.0) -> bool:
+        """取消正在等待的反问；没有在等时返回 False。"""
+        return self._settle(lambda: setattr(self, "_cancelled", True), wait_seconds)
+
+    def _settle(self, apply: Callable[[], None], wait_seconds: float) -> bool:
+        with self._cond:
+            ready = self._cond.wait_for(
+                lambda: self._question is not None and self._reply is None and not self._cancelled,
+                wait_seconds,
+            )
+            if not ready:
+                return False
+            apply()
+            self._cond.notify_all()
+            return True
 
 
 @dataclass(frozen=True)

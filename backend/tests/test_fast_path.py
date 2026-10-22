@@ -125,6 +125,37 @@ def test_same_kind_of_request_hits_the_fast_path(harness_factory: HarnessFactory
     assert (result.fast.skill, result.fast.skill_version) == (SKILL, 1)
 
 
+def test_per_request_switches_turn_off_what_the_config_turns_on(
+    harness_factory: HarnessFactory,
+) -> None:
+    harness = learned(harness_factory, s1_cold_start_script(SECOND), [])
+
+    result = harness.agent.handle(SECOND_REQUEST, fast_path=False, forge=False)
+
+    assert result.path == "slow" and result.fast is None
+    assert result.check is not None and result.check.passed
+    assert result.forge is None
+    assert len(harness.decisions.calls) == 1  # 只有第一条请求的 D5：快通道和技能工坊都没问
+    assert "forge_started" not in harness.event_types()
+
+
+def test_per_request_switches_turn_on_what_the_config_turns_off(
+    harness_factory: HarnessFactory,
+) -> None:
+    harness = harness_factory(
+        s1_cold_start_script(FIRST) + [forge_reply(s1_skill(FIRST))],
+        decisions=ScriptedDecisions([*COLD_START, match(SKILL), enums(SECOND), verified()]),
+        config=AgentConfig(fast_path_enabled=False, forge_enabled=False),
+    )
+
+    first = harness.agent.handle(FIRST_REQUEST, forge=True)
+    second = harness.agent.handle(SECOND_REQUEST, fast_path=True)
+
+    assert first.forge is not None and first.forge.outcome == "admitted"
+    assert second.path == "fast_hit"
+    assert harness.llm.remaining == 0 and harness.decisions.remaining == 0
+
+
 def test_one_jev_call_asks_d1_and_every_precondition(harness_factory: HarnessFactory) -> None:
     harness = learned(harness_factory, [], [match(SKILL), enums(SECOND), verified()])
 

@@ -326,6 +326,105 @@ describe("暂存清单：先列出打算做的事，核对后提交或丢弃", (
   })
 })
 
+describe("等待回答的反问：界面知道系统停在哪儿", () => {
+  it("快通道反问时记下问题和缺的参数，回答后清掉", () => {
+    const { script, asking } = clarifiedHit(new EventScript(), "req_0002")
+    const waiting = reduceEvents(script.events.slice(0, asking))
+    expect(waiting.awaiting).toEqual({
+      requestId: "req_0002",
+      source: "fast_path",
+      question: "请补充以下信息：dept（部门），可选：华东、华南、华北、西南。",
+      params: ["dept"],
+    })
+    expect(waiting.busy).toEqual({ busy: true, activity: "request" })
+    expect(reduceEvents(script.events.slice(0, asking + 1)).awaiting).toBeNull()
+  })
+
+  it("慢通道 ask_user 的反问同样等待回答", () => {
+    const script = slowClarified(new EventScript(), "req_0001")
+    const asked = script.events.findIndex((e) => e.type === "clarification_asked")
+    expect(reduceEvents(script.events.slice(0, asked + 1)).awaiting).toMatchObject({
+      source: "slow_path",
+      question: "请问是哪个部门？",
+      params: [],
+    })
+    expect(reduceEvents(script.events.slice(0, asked + 2)).awaiting).toBeNull()
+  })
+
+  it("不回答或超时：快通道按缺少必要信息回退，反问随之结束", () => {
+    const { script, asking } = clarifiedHit(new EventScript(), "req_0002")
+    const cancelled = new EventScript()
+    script.events.slice(0, asking).forEach((e) => cancelled.emit(e.type, e.data as never))
+    cancelled.emit("fallback", {
+      request_id: "req_0002",
+      reason: "param_missing",
+      detail: "没有拿到回答",
+      skill: "monthly_dept_sales_table",
+      skill_status: "active",
+      skill_disabled: false,
+    })
+    const state = reduceEvents(cancelled.events)
+    expect(state.awaiting).toBeNull()
+    expect(current(state).phase).toBe("slow")
+    expect(current(state).clarifications[0].answer).toBeNull()
+  })
+
+  it("请求异常结束时反问也随之结束", () => {
+    const { script, asking } = clarifiedHit(new EventScript(), "req_0002")
+    const failed = new EventScript()
+    script.events.slice(0, asking).forEach((e) => failed.emit(e.type, e.data as never))
+    failed.busy(null, "req_0002", "ClarificationError: 取消")
+    const state = reduceEvents(failed.events)
+    expect(state.awaiting).toBeNull()
+    expect(state.busy.busy).toBe(false)
+  })
+})
+
+describe("环境变化与重置", () => {
+  const learned = new EventScript()
+  coldStart(learned).learn()
+  learned.emit("env_changed", {
+    scenario: "s1",
+    change_id: "rename_amount",
+    title: "把订单表的 amount 字段改名为 total_amount",
+    description: "orders 表的金额字段 amount 改名为 total_amount，指标口径同步更新；数据本身不变。",
+    changed: true,
+  })
+
+  it("环境变化记在第几条请求之后，结论条先说环境变了", () => {
+    const state = reduceEvents(learned.events)
+    expect(state.envChanges).toEqual([
+      {
+        scenario: "s1",
+        changeId: "rename_amount",
+        title: "把订单表的 amount 字段改名为 total_amount",
+        description: "orders 表的金额字段 amount 改名为 total_amount，指标口径同步更新；数据本身不变。",
+        changed: true,
+        afterRequests: 1,
+      },
+    ])
+    expect(conclusion(state)).toMatchObject({ tone: "result", headline: "环境变了：把订单表的 amount 字段改名为 total_amount" })
+
+    const next = new EventScript()
+    learned.events.forEach((e) => next.emit(e.type, e.data as never))
+    next.busy("request").emit("request_received", { request_id: "req_0002", text: "统计华北区7月的销售额，做成表格", scenario: "s1" })
+    expect(conclusion(reduceEvents(next.events)).headline).toBe("收到请求……")
+  })
+
+  it("demo_reset 让界面回到初始状态，连接保持，之后的事件照常归约", () => {
+    const reset = new EventScript()
+    learned.events.forEach((e) => reset.emit(e.type, e.data as never))
+    reset.emit("demo_reset", { archived_to: "runtime/demo-archive/20261021-093000" })
+    const opened = demoReducer(initialDemoState, { kind: "opened" })
+    const state = reduceEvents(reset.events, opened)
+    expect(state).toMatchObject({ connected: true, requests: [], envChanges: [], awaiting: null, resets: 1 })
+    expect(state.busy).toEqual({ busy: false, activity: null })
+    expect(state.lastType).toBe("demo_reset")
+
+    fastHit(reset, "req_0003")
+    expect(reduceEvents(reset.events, opened).requests.map((r) => r.id)).toEqual(["req_0003"])
+  })
+})
 describe("事件流的健壮性", () => {
   it("重复或倒序的序号被忽略", () => {
     const script = new EventScript()

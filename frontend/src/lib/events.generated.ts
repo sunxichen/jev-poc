@@ -24,6 +24,8 @@ export const EVENT_TYPES = [
   "effects_committed",
   "effects_discarded",
   "busy_changed",
+  "env_changed",
+  "demo_reset",
 ] as const
 
 export type EventType = (typeof EVENT_TYPES)[number]
@@ -88,6 +90,11 @@ export interface DecisionMadeData {
   latency_ms: number
 }
 
+/** 演示环境被重置：新的空技能库、初始 mock 数据，剧本回到第一步。界面从空状态重新开始。 `archived_to`：旧环境归档到的目录（没有旧环境时为空）。 */
+export interface DemoResetData {
+  archived_to: string | null
+}
+
 /** D4 通过，按暂存清单真正执行。`ok`：每一项都执行成功。 */
 export interface EffectsCommittedData {
   request_id: string
@@ -111,6 +118,15 @@ export interface EffectsStagedData {
   skill: string
   version: number
   effects: StagedEffectData[]
+}
+
+/** 演示服务执行了一个环境变化操作（剧本步骤或界面操作）。`changed`：这次是否真的改动了 环境（之前已经执行过时为 false）。 */
+export interface EnvChangedData {
+  scenario: string
+  change_id: string
+  title: string
+  description: string
+  changed: boolean
 }
 
 export interface FallbackData {
@@ -343,6 +359,8 @@ export type EventDataMap = {
   effects_committed: EffectsCommittedData
   effects_discarded: EffectsDiscardedData
   busy_changed: BusyChangedData
+  env_changed: EnvChangedData
+  demo_reset: DemoResetData
 }
 
 export type HabitEvent = {

@@ -20,7 +20,10 @@ _OPTION_CHARS = 1000
 MATCH_TEXT = (
     "Which skill should handle the user's request in the state? Each option describes what "
     "a skill is for and what it is not for. Choose none-of-the-above when no skill fits the "
-    "request, or when the request is one of a skill's 'not for' cases."
+    "request, or when the request is one of a skill's 'not for' cases. A request that is the "
+    "kind of task a skill handles still fits that skill when it leaves out some of the values "
+    "the skill needs (for example which department or which month): the system will ask the "
+    "user for them. Do not choose none-of-the-above only because a value is missing."
 )
 NO_MATCH_OPTION = "None of the skills above fits this request."
 VERIFY_TEXT = (

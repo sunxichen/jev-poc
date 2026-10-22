@@ -117,8 +117,17 @@ class HabitAgent:
         self._request_count = 0
 
     def handle(
-        self, request: Request, *, clarify: ClarificationResponder | None = None
+        self,
+        request: Request,
+        *,
+        clarify: ClarificationResponder | None = None,
+        fast_path: bool | None = None,
+        forge: bool | None = None,
     ) -> RequestResult:
+        """`fast_path` / `forge` 逐次覆盖 `AgentConfig.fast_path_enabled` / `forge_enabled`，
+        为 None 时用配置。"""
+        use_fast_path = self._fast_path_enabled if fast_path is None else fast_path
+        use_forge = self._forge_enabled if forge is None else forge
         self._request_count += 1
         request_id = f"req_{self._request_count:04d}"
         started = self._clock()
@@ -133,7 +142,7 @@ class HabitAgent:
         facts = self._scenarios.facts(request.text, today)
 
         fast: FastPathReport | None = None
-        if self._fast_path_enabled and self._library.active_names():
+        if use_fast_path and self._library.active_names():
             recorder = self._traces.new_recorder()
             fast = self._fast_path.run(
                 request.text,
@@ -170,12 +179,12 @@ class HabitAgent:
             request, request_id, started, meter, recorder, outcome, emit, fast=fast
         )
 
-        if self._forge_enabled and result.check is not None and result.check.passed:
+        if use_forge and result.check is not None and result.check.passed:
             assert request.scenario is not None and request.truth is not None
             failure = SkillFailure.from_fast_path(fast) if fast is not None else None
             if failure is not None:
                 assert fast is not None and fast.skill is not None
-                forge = self._forge.repair(
+                report = self._forge.repair(
                     skill_name=fast.skill,
                     failure=failure,
                     request_text=request.text,
@@ -185,8 +194,8 @@ class HabitAgent:
                     emit=emit,
                     facts=facts,
                 )
-                return replace(result, forge=forge)
-            forge = self._forge.distill(
+                return replace(result, forge=report)
+            report = self._forge.distill(
                 request_text=request.text,
                 scenario_id=request.scenario,
                 truth=request.truth,
@@ -195,7 +204,7 @@ class HabitAgent:
                 request_id=request_id,
                 facts=facts,
             )
-            result = replace(result, forge=forge)
+            result = replace(result, forge=report)
         return result
 
     def _finish(

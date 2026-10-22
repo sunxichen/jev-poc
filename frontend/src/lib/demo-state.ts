@@ -2,8 +2,8 @@
  * 事件流 → 界面状态的纯函数归约（PRD 测试 seam 6）。
  *
  * 输入是演示服务 SSE 上的事件外层（`HabitEvent`，类型由后端生成），输出是与渲染无关的
- * 界面状态：每条请求的快通道决策、慢通道各轮、路径与计量、技能工坊进度，以及服务的
- * 忙碌状态。怎样摆到屏幕上（阶段对齐、结论文案、节省比例）见 `demo-view.ts`。
+ * 界面状态：每条请求的快通道决策、慢通道各轮、路径与计量、技能工坊进度、服务的
+ * 忙碌状态、正在等待回答的反问和环境变化记录。怎样摆到屏幕上（阶段对齐、结论文案、节省比例）见 `demo-view.ts`。
  */
 
 import {
@@ -13,6 +13,7 @@ import {
   type CostData,
   type DecisionMadeData,
   type EffectsDiscardedData,
+  type EnvChangedData,
   type EventType,
   type FallbackData,
   type ForgeFinishedData,
@@ -140,10 +141,33 @@ export type RequestView = {
 
 export type BusyView = Pick<BusyChangedData, "busy" | "activity">
 
+/** 系统正在等演示者回答的反问。请求在后端停住，直到回答、取消或超时。 */
+export type AwaitingView = {
+  requestId: string
+  source: ClarificationAskedData["source"]
+  question: string
+  params: string[]
+}
+
+export type EnvChangeView = {
+  scenario: string
+  changeId: string
+  title: string
+  description: string
+  /** false：这个操作之前已经执行过，这次没有再改。 */
+  changed: boolean
+  /** 环境变化发生时已经有几条请求，用来在时间线上定位。 */
+  afterRequests: number
+}
+
 export type DemoState = {
   connected: boolean
   busy: BusyView
   requests: RequestView[]
+  awaiting: AwaitingView | null
+  envChanges: EnvChangeView[]
+  /** 收到过几次 demo_reset；界面据此重新拉取剧本位置和开关。 */
+  resets: number
   lastSeq: number
   lastType: EventType | null
   streamError: string | null
@@ -153,6 +177,9 @@ export const initialDemoState: DemoState = {
   connected: false,
   busy: { busy: false, activity: null },
   requests: [],
+  awaiting: null,
+  envChanges: [],
+  resets: 0,
   lastSeq: 0,
   lastType: null,
   streamError: null,
@@ -203,8 +230,20 @@ export function parseEvent(raw: string): HabitEvent | null {
 
 export function reduceEvent(state: DemoState, event: HabitEvent): DemoState {
   if (event.seq <= state.lastSeq) return state
-  const next = { ...applyEvent(state, event), lastSeq: event.seq, lastType: event.type }
-  return next
+  const next = applyEvent(settleAwaiting(state, event), event)
+  return { ...next, lastSeq: event.seq, lastType: event.type }
+}
+
+/**
+ * 与后端一致：反问之后，同一条请求上的任何新事件（回答、回退、重新填参数……）或请求结束，
+ * 都说明这次反问已经有了结局。
+ */
+function settleAwaiting(state: DemoState, event: HabitEvent): DemoState {
+  const awaiting = state.awaiting
+  if (!awaiting || event.type === "clarification_asked") return state
+  const requestId = "request_id" in event.data ? event.data.request_id : null
+  const ended = event.type === "busy_changed" && !event.data.busy
+  return requestId === awaiting.requestId || ended ? { ...state, awaiting: null } : state
 }
 
 function applyEvent(state: DemoState, event: HabitEvent): DemoState {
@@ -256,7 +295,18 @@ function applyEvent(state: DemoState, event: HabitEvent): DemoState {
         return { ...fast, params }
       })
     case "clarification_asked":
-      return updateRequest(state, event.data.request_id, (r) => ({
+      return updateRequest(
+        {
+          ...state,
+          awaiting: {
+            requestId: event.data.request_id,
+            source: event.data.source,
+            question: event.data.question,
+            params: event.data.params ?? [],
+          },
+        },
+        event.data.request_id,
+        (r) => ({
         ...r,
         clarifications: [
           ...r.clarifications,
@@ -268,7 +318,8 @@ function applyEvent(state: DemoState, event: HabitEvent): DemoState {
             superfluous: null,
           },
         ],
-      }))
+        }),
+      )
     case "clarification_answered":
       return updateRequest(state, event.data.request_id, (r) => {
         const data = event.data
@@ -422,6 +473,22 @@ function applyEvent(state: DemoState, event: HabitEvent): DemoState {
         mergeTarget: event.data.merge_target,
         learnMs: event.data.cost.total_ms,
       }))
+    case "env_changed":
+      return { ...state, envChanges: [...state.envChanges, toEnvChange(event.data, state.requests.length)] }
+    case "demo_reset":
+      // 新的空技能库 + 初始数据：界面回到初始状态，连接保持不变
+      return { ...initialDemoState, connected: state.connected, resets: state.resets + 1 }
+  }
+}
+
+function toEnvChange(data: EnvChangedData, afterRequests: number): EnvChangeView {
+  return {
+    scenario: data.scenario,
+    changeId: data.change_id,
+    title: data.title,
+    description: data.description,
+    changed: data.changed,
+    afterRequests,
   }
 }
 

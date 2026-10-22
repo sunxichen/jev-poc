@@ -1,0 +1,73 @@
+# 演示剧本（DESIGN 14.3、15；CONTEXT：剧本、回合）。
+#
+# 演示服务读取这份文件，按顺序给出"下一步"；演示者在界面上点击发送，系统真实执行。
+# 每一步是三种之一：
+#   request：预填请求。scenario + truth 一起给出时，请求结束后由该场景的检查器判卷，
+#            判 pass 的慢通道轨迹才交给技能工坊学习；truth 只给检查器看，决策后端和大模型看不到。
+#   answer： 反问的预填回答。只有系统正在等待反问回答时才能执行；界面里可以先改再提交。
+#   env：    环境操作，例如把订单表的金额字段改名（场景的环境变化操作）。
+# note 是给演示者看的提示，不会发给系统。
+#
+# 回合 1–5 按 DESIGN 第 15 节编写；回合 6（批量评测）由 16 接入。
+# 请求措辞要和回合 1 学到的技能"同类"：真实 forge 常把指标（销售额）和交付格式（表格）
+# 写死，所以回合 2、4、5 都沿用"销售额 + 表格"，只换部门和月份。
+
+title: HabitAgent 演示
+rounds:
+  - id: 1
+    title: 冷启动
+    goal: 技能库为空 → 从头想一遍 → 记录 token 与耗时 → 学习 → 重放验证通过 → 新技能入库 v1
+    steps:
+      - kind: request
+        text: 统计华东区9月的销售额，做成表格
+        scenario: s1
+        truth: {dept: 华东, month: "2026-09", metric: 销售额, output_format: 表格}
+        note: 学习要 2–3 分钟，发送按钮会显示"正在学习……"，可以趁这段时间讲解慢通道每一步。
+
+  - id: 2
+    title: 命中
+    goal: 换部门和月份再发一次 → 1 秒内认出技能 → 参数来源标注 → 脚本几秒跑完 → 核对通过 → 计量对比
+    steps:
+      - kind: request
+        text: 统计华南区8月的销售额，做成表格
+        scenario: s1
+        truth: {dept: 华南, month: "2026-08", metric: 销售额, output_format: 表格}
+
+  - id: 3
+    title: 陷阱
+    goal: 跨部门对比 → 经验不适用 → 回退慢通道从头想 → 说明快通道不会乱用技能
+    steps:
+      - kind: request
+        text: 对比华东和华南9月的销售额，做成表格
+        note: 对比请求没有现成的检查器，不判卷，也不学习。
+
+  - id: 4
+    title: 缺参数
+    goal: 请求没说部门 → 系统反问"是哪个部门" → 补充后仍凭经验直接办
+    steps:
+      - kind: request
+        text: 统计一下 9 月的销售额
+        scenario: s1
+        truth: {dept: 华东, month: "2026-09", metric: 销售额, output_format: 表格}
+      - kind: answer
+        text: 华东区，做成表格
+        note: 系统反问时，这条回答会预填在问题下方，可以先改再提交。
+
+  - id: 5
+    title: 进化
+    goal: 改掉订单表的字段名 → 技能脚本报错 → 回退慢通道完成 → 学习修复 → 回归通过 → v2 入库
+    steps:
+      - kind: env
+        scenario: s1
+        change: rename_amount
+        note: 把 orders.amount 改名为 total_amount，数据本身不变。
+      - kind: request
+        text: 统计华北区7月的销售额，做成表格
+        scenario: s1
+        truth: {dept: 华北, month: "2026-07", metric: 销售额, output_format: 表格}
+        note: 修复要 1.5–3 分钟，发送按钮会显示"正在学习……"。
+      - kind: request
+        text: 统计西南区8月的销售额，做成表格
+        scenario: s1
+        truth: {dept: 西南, month: "2026-08", metric: 销售额, output_format: 表格}
+        note: 修好之后再发一条同类请求，凭经验直接办用的是 v2。

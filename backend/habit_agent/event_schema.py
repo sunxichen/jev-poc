@@ -346,6 +346,24 @@ class BusyChangedData(_Model):
     error: str | None
 
 
+class EnvChangedData(_Model):
+    """演示服务执行了一个环境变化操作（剧本步骤或界面操作）。`changed`：这次是否真的改动了
+    环境（之前已经执行过时为 false）。"""
+
+    scenario: str
+    change_id: str
+    title: str
+    description: str
+    changed: bool
+
+
+class DemoResetData(_Model):
+    """演示环境被重置：新的空技能库、初始 mock 数据，剧本回到第一步。界面从空状态重新开始。
+    `archived_to`：旧环境归档到的目录（没有旧环境时为空）。"""
+
+    archived_to: str | None
+
+
 EVENT_SCHEMAS: dict[EventType, type[_Model]] = {
     "request_received": RequestReceivedData,
     "llm_step": LlmStepData,
@@ -368,6 +386,8 @@ EVENT_SCHEMAS: dict[EventType, type[_Model]] = {
     "effects_committed": EffectsCommittedData,
     "effects_discarded": EffectsDiscardedData,
     "busy_changed": BusyChangedData,
+    "env_changed": EnvChangedData,
+    "demo_reset": DemoResetData,
 }
 
 

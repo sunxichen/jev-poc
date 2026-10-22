@@ -67,3 +67,7 @@ class Settings(BaseSettings):
 
     # 演示服务
     heartbeat_interval_seconds: float = 1.0
+    demo_script_file: Path | None = None
+    """演示剧本；为空时用内置的 habit_agent/demo_script.yaml。"""
+    clarification_timeout_seconds: float = 600.0
+    """反问时等演示者回答的最长时间，超时按拿不到回答处理。"""

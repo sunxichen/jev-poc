@@ -30,12 +30,17 @@ export function TopBar({
   busy,
   connected,
   onSubmit,
+  fastPath,
+  onToggleFastPath,
 }: {
   busy: BusyView
   connected: boolean
   onSubmit: (text: string) => Promise<SubmitResult>
+  /** 快通道开关；还没读到时为 null。 */
+  fastPath: boolean | null
+  onToggleFastPath: () => void
 }) {
-  const [text, setText] = useState("统计华南区8月的销售额，做成表格")
+  const [text, setText] = useState("")
   const [message, setMessage] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [scale, nextScale] = useUiScale()
@@ -78,9 +83,16 @@ export function TopBar({
         </button>
       </form>
       <div className="flex shrink-0 items-center gap-4 text-small text-warm">
-        <span title="开关在后续版本开放" className="cursor-not-allowed">
-          快通道 <span className="text-brand">●</span>
-        </span>
+        <button
+          type="button"
+          onClick={onToggleFastPath}
+          disabled={fastPath === null}
+          aria-pressed={fastPath ?? false}
+          title={fastPath ? "关掉后每条请求都从头想一遍，也不再学习（从下一条请求起生效）" : "打开后先凭经验判断"}
+          className={cn("rounded-sm px-1.5 py-px hover:bg-sand", fastPath === null && "cursor-not-allowed opacity-60")}
+        >
+          快通道 {fastPath ? <span className="text-brand">●</span> : <span className="text-silver">○</span>}
+        </button>
         <span title="开关在后续版本开放" className="cursor-not-allowed">
           入口裁剪 <span className="text-silver">○</span>
         </span>

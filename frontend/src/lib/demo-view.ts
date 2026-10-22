@@ -286,6 +286,16 @@ export function currentRequest(state: DemoState): RequestView | null {
 
 export function conclusion(state: DemoState): Conclusion {
   const request = currentRequest(state)
+  const env = state.envChanges.at(-1)
+  if (env && env.afterRequests === state.requests.length && !state.busy.busy) {
+    return {
+      tone: "result",
+      headline: `环境变了：${env.title}`,
+      detail: env.changed
+        ? env.description
+        : `${env.description}（之前已经改过，这次没有再改。）`,
+    }
+  }
   if (!request) {
     return {
       tone: "idle",

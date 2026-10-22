@@ -206,7 +206,7 @@ function decisionInfo(decision: DecisionView): string {
 function FastItemView({ item }: { item: FastItem }) {
   switch (item.kind) {
     case "no_skill":
-      return <div className="text-small text-stone">技能库里还没有经验，直接交给从头想一遍</div>
+      return <div className="text-small text-stone">没有可用的经验（技能库为空或快通道关闭），直接交给从头想一遍</div>
     case "match": {
       const d = item.decision
       const label = d.picked === NO_MATCH || !d.picked ? "没有合适的技能" : `认出是「${d.picked}」`

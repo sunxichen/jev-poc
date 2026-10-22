@@ -32,6 +32,8 @@ EventType = Literal[
     "effects_committed",
     "effects_discarded",
     "busy_changed",
+    "env_changed",
+    "demo_reset",
 ]
 
 

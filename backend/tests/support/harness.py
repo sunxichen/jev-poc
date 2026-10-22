@@ -33,6 +33,7 @@ class AgentHarness:
     traces: TraceStore
     clock: FakeClock
     bus: EventBus
+    scenarios: ScenarioSet
     s3: S3Scenario | None = None
     """传了 with_s3=True 时的 S3 工单场景。"""
     events: list[Event] = field(default_factory=list)
@@ -67,9 +68,10 @@ def build_harness(
     library = library or SkillLibrary(root / "skills")
     traces = TraceStore(root / "traces")
     bus = EventBus()
+    scenario_set = ScenarioSet(scenarios)
     agent = HabitAgent(
         llm=llm,
-        scenarios=ScenarioSet(scenarios),
+        scenarios=scenario_set,
         library=library,
         traces=traces,
         events=bus,
@@ -95,6 +97,7 @@ def build_harness(
         traces=traces,
         clock=clock,
         bus=bus,
+        scenarios=scenario_set,
         s3=s3,
     )
     bus.subscribe(harness.events.append)
