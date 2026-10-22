@@ -15,6 +15,7 @@ _JSON_TYPES: dict[str, tuple[type, ...]] = {
     "integer": (int,),
     "number": (int, float),
     "boolean": (bool,),
+    "array": (list,),
 }
 _CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 _LATIN = re.compile(r"[A-Za-z]")
@@ -115,10 +116,25 @@ def schema_errors(schema: Any) -> list[str]:
         fill_by = spec.get("x-fill-by")
         if fill_by not in FILL_BY_VALUES:
             errors.append(f"参数 {key} 的 x-fill-by 必须是 {'、'.join(FILL_BY_VALUES)} 之一")
-        enum = spec.get("enum")
-        if fill_by == "jev_choice" and (not isinstance(enum, list) or not enum):
-            errors.append(f"参数 {key} 由 jev_choice 填充，必须给出非空的 enum")
+        if fill_by == "jev_choice" and not _choice_values(spec):
+            errors.append(
+                f"参数 {key} 由 jev_choice 填充，必须给出非空的 enum（多选用 items.enum）"
+            )
     return errors
+
+
+def _choice_values(spec: Mapping[str, Any]) -> list[Any]:
+    """枚举参数的取值域：单选用 `enum`，多选（type: array）用 `items.enum`。"""
+    values = spec.get("enum")
+    if isinstance(values, list) and values:
+        return list(values)
+    if spec.get("type") == "array":
+        items = spec.get("items")
+        if isinstance(items, Mapping):
+            nested = items.get("enum")
+            if isinstance(nested, list) and nested:
+                return list(nested)
+    return []
 
 
 def params_errors(schema: Mapping[str, Any], params: Mapping[str, Any]) -> list[str]:
@@ -133,12 +149,35 @@ def params_errors(schema: Mapping[str, Any], params: Mapping[str, Any]) -> list[
         if not _type_matches(value, spec.get("type")):
             errors.append(f"参数 {key} 应为 {spec.get('type')}，实际为 {value!r}")
             continue
-        if "enum" in spec and value not in spec["enum"]:
-            errors.append(f"参数 {key} 的取值 {value!r} 不在 enum {spec['enum']} 中")
+        errors += [
+            f"参数 {key} 的取值 {bad} 不在 {label} {values} 中"
+            for bad, label, values in _enum_violations(spec, value)
+        ]
         pattern = spec.get("pattern")
         if isinstance(pattern, str) and isinstance(value, str) and not re.search(pattern, value):
             errors.append(f"参数 {key} 的取值 {value!r} 不匹配 pattern {pattern}")
     return errors
+
+
+def _enum_violations(spec: Mapping[str, Any], value: Any) -> list[tuple[list[Any], str, list[Any]]]:
+    """取值域的违规项：多选参数逐个元素检查，`enum` 和 `items.enum` 都检查。"""
+    violations: list[tuple[list[Any], str, list[Any]]] = []
+    top = spec.get("enum")
+    if isinstance(top, list) and top:
+        if isinstance(value, list):
+            bad = [item for item in value if item not in top]
+        else:
+            bad = [] if value in top else [value]
+        if bad:
+            violations.append((bad, "enum", top))
+    if spec.get("type") == "array":
+        items = spec.get("items")
+        nested = items.get("enum") if isinstance(items, Mapping) else None
+        if isinstance(nested, list) and nested and isinstance(value, list):
+            bad = [item for item in value if item not in nested]
+            if bad:
+                violations.append((bad, "items.enum", nested))
+    return violations
 
 
 def is_mostly_english(text: str) -> bool:

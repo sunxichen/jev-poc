@@ -44,7 +44,9 @@ D2:
 D3:
   name: param.enum
   mode: "active"
-  primitive: choice
+  primitive: [choice, noul]
+  # 单选枚举参数用 Choice（每个参数一个问题）；多选枚举参数（type: array，如 S2 的字段
+  # 列表）按设计文档拆成多个 Noul，每个候选值一个问题，阈值同样比较 yes 概率。
   threshold: 0.75
   frame:
     include:

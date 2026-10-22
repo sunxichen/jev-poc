@@ -55,13 +55,21 @@ class DecisionPoint:
     """如 skill.match。"""
     mode: DecisionMode
     primitive: Primitive
+    """主原语：这个决策点默认的问题形式。"""
     threshold: float
     frame: Frame
+    alternates: tuple[Primitive, ...] = ()
+    """额外允许的原语。多选枚举参数（S2 的字段列表）按设计文档拆成多个 Noul，
+    所以 D3 同时接受 Choice 和 Noul；阈值按 yes 概率与 Choice 胜出项概率统一比较。"""
 
     @property
     def decision_id(self) -> str:
         """账本里的决策点标识，如 D1.skill.match。"""
         return f"{self.id}.{self.name}"
+
+    @property
+    def allowed_primitives(self) -> tuple[Primitive, ...]:
+        return (self.primitive, *self.alternates)
 
 
 @dataclass(frozen=True)
@@ -148,13 +156,18 @@ def _parse_point(point_id: str, body: Any) -> DecisionPoint:
         raise DecisionConfigError(f"未知的决策点 {point_id}")
     if not isinstance(body, dict):
         raise DecisionConfigError(f"{where}：配置必须是映射")
-    mode, primitive = body.get("mode"), body.get("primitive")
+    mode, raw_primitive = body.get("mode"), body.get("primitive")
     if mode not in MODES:
         raise DecisionConfigError(f"{where}：mode 必须是 {'/'.join(MODES)}")
-    if primitive not in PRIMITIVES:
-        raise DecisionConfigError(f"{where}：primitive 必须是 {'/'.join(PRIMITIVES)}")
+    values: list[Any] = list(raw_primitive) if isinstance(raw_primitive, list) else [raw_primitive]
+    if not values or any(item not in PRIMITIVES for item in values):
+        allowed = "、".join(PRIMITIVES)
+        raise DecisionConfigError(f"{where}：primitive 必须是 {allowed} 之一，或它们的列表")
+    primitives: tuple[Primitive, ...] = tuple(values)
     threshold = body.get("threshold")
-    if not isinstance(threshold, int | float) or (primitive != "score" and not 0 <= threshold <= 1):
+    if not isinstance(threshold, int | float) or (
+        primitives != ("score",) and not 0 <= threshold <= 1
+    ):
         raise DecisionConfigError(f"{where}：threshold 必须是 0–1 之间的数")
     frame = body.get("frame") or {}
     include_raw = frame.get("include") or {}
@@ -178,7 +191,8 @@ def _parse_point(point_id: str, body: Any) -> DecisionPoint:
         id=point_id,
         name=str(body["name"]),
         mode=mode,
-        primitive=primitive,
+        primitive=primitives[0],
         threshold=float(threshold),
         frame=Frame(include=include, exclude=exclude),
+        alternates=primitives[1:],
     )

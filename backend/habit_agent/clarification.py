@@ -168,6 +168,9 @@ def clarification_question(missing: Sequence[str], properties: Mapping[str, Any]
         description = spec.get("description")
         text = f"{name}（{description}）" if isinstance(description, str) and description else name
         enum = spec.get("enum")
+        if not enum and spec.get("type") == "array":
+            items = spec.get("items")
+            enum = items.get("enum") if isinstance(items, Mapping) else None
         if enum:
             text += "，可选：" + "、".join(str(value) for value in enum)
         parts.append(text)

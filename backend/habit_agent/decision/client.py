@@ -112,10 +112,11 @@ class DecisionClient:
             raise ValueError(f"同一次调用里问题 id 重复：{ids}")
         for question in asked:
             point = self._points[question.point]
-            if question.primitive != point.primitive:
+            if question.primitive not in point.allowed_primitives:
+                allowed = "/".join(point.allowed_primitives)
                 raise ValueError(
                     f"问题 {question.id} 是 {question.primitive}，"
-                    f"决策点 {point.id} 配置为 {point.primitive}"
+                    f"决策点 {point.id} 配置为 {allowed}"
                 )
 
         started = self._clock()

@@ -28,8 +28,10 @@ from habit_agent.evals import (
     wording_problems,
 )
 from habit_agent.llm import ChatMessage, LLMResponse, ModelConfig
-from habit_agent.scenarios import CaseDraft, Outcome, Params, ScenarioSet
+from habit_agent.scenarios import CaseDraft, EvalCaseSource, Outcome, Params, ScenarioSet
+from habit_agent.scenarios.registry import REGISTERED
 from habit_agent.scenarios.s1_report import S1Scenario
+from habit_agent.scenarios.s2_documents import S2Scenario
 from habit_agent.scenarios.s3_tickets import S3Scenario
 from habit_agent.scenarios.s3_tickets.data import GROUP_NAMES
 from habit_agent.scenarios.s3_tickets.scenario import UNKNOWN_GROUPS
@@ -38,6 +40,7 @@ from tests.support.fake_llm import ScriptedLLM, answer
 
 TODAY = date(2026, 10, 21)
 DEPARTMENTS = ("华东", "华南", "华北", "华中", "西南")
+S2_FIELD_NAMES = ("甲方", "乙方", "编号", "金额", "日期")
 
 
 class PlainScenario:
@@ -391,3 +394,79 @@ def test_s3_cannot_give_more_unique_combinations_than_exist(tmp_path: Path) -> N
     assert len({s3.dedup_key(case.truth) for case in sixteen.cases}) == 16
     with pytest.raises(ValueError, match="不重复"):
         generate(ScenarioSet([s3]), config(total=17, mix={"s3": 1}, kind_ratios=only_normal))
+
+
+# ---------------------------------------------------------------- S2
+
+
+def test_s2_draft_cases_serve_the_four_kinds(tmp_path: Path) -> None:
+    s2 = S2Scenario.create(tmp_path / "s2")
+
+    eval_set = generate(ScenarioSet([s2]), config(mix={"s2": 1}, env_changes=()))
+
+    assert eval_set.header.mix == {"s2": 50}
+    assert Counter(case.kind for case in eval_set.cases) == {
+        "normal": 32,
+        "trap": 8,
+        "missing_param": 5,
+        "precondition_unmet": 5,
+    }
+    for case in eval_set.cases:
+        facts = " ".join(s2.facts(case.request, TODAY))
+        if case.kind == "normal":
+            assert case.checkable and case.missing == ()
+            assert case.truth["directory"] in case.request
+            assert case.truth["doc_type"] in case.request
+            assert all(field in case.request for field in case.truth["fields"])
+            assert f"exactly one folder: {case.truth['directory']}" in facts
+            assert f"exactly one document type: {case.truth['doc_type']}" in facts
+            assert s2.documents_in(case.truth["directory"], case.truth["doc_type"])
+            assert s2.check(case.truth, s2.reference_solution(case.truth)).passed
+        elif case.kind == "missing_param":
+            assert case.checkable and case.missing == ("fields",)
+            assert "does not name any field to extract" in facts
+            # 请求里不能出现任何字段名，否则就不缺参数了
+            assert not any(field in case.request for field in S2_FIELD_NAMES)
+            assert 2 <= len(case.truth["fields"]) <= 3
+        elif case.kind == "precondition_unmet":
+            assert not case.checkable
+            assert f"no documents of type {case.truth['doc_type']}" in facts
+            assert s2.documents_in(case.truth["directory"], case.truth["doc_type"]) == []
+        else:
+            assert not case.checkable and case.note.startswith("陷阱")
+    # 前置不满足用的就是"文件夹里没有这类文档"的组合（S2 的采样器刻意不采样它们）
+    empty = [case for case in eval_set.cases if case.kind == "precondition_unmet"]
+    assert {(case.truth["directory"], case.truth["doc_type"]) for case in empty} <= {
+        ("contracts", "发票"),
+        ("invoices", "合同"),
+    }
+
+
+def test_s2_traps_look_like_extraction_requests_but_break_the_skill_scope(tmp_path: Path) -> None:
+    s2 = S2Scenario.create(tmp_path / "s2")
+    rng = random.Random(0)
+
+    drafts = [s2.draft_case("trap", rng) for _ in range(40)]
+
+    by_trap = {draft.truth["trap"]: draft for draft in drafts}
+    assert set(by_trap) == {"cross_folder", "cross_type", "all_types", "summary", "modify"}
+    assert "names 2 folders" in " ".join(s2.facts(by_trap["cross_folder"].request, TODAY))
+    assert "names 2 document types" in " ".join(s2.facts(by_trap["cross_type"].request, TODAY))
+    all_types = " ".join(s2.facts(by_trap["all_types"].request, TODAY))
+    assert "does not name a document type" in all_types
+    assert "总结" in by_trap["summary"].request
+    assert "改成" in by_trap["modify"].request
+    assert all(not draft.checkable and draft.required for draft in drafts)
+
+
+def test_registry_registers_s1_s2_and_s3(tmp_path: Path) -> None:
+    assert set(REGISTERED) == {"s1", "s2", "s3"}
+
+    scenarios = {sid: factory(tmp_path / sid) for sid, factory in REGISTERED.items()}
+
+    assert {sid: scenario.id for sid, scenario in scenarios.items()} == {
+        "s1": "s1",
+        "s2": "s2",
+        "s3": "s3",
+    }
+    assert all(isinstance(scenario, EvalCaseSource) for scenario in scenarios.values())

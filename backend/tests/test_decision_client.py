@@ -66,6 +66,8 @@ def test_default_config_covers_every_decision_point() -> None:
     assert set(points["D5"].frame.include) == {"request", "tool_sequence"}
     assert "tool_outputs" in {item.field for item in points["D5"].frame.exclude}
     assert all(item.reason for p in points.points.values() for item in p.frame.exclude)
+    # D3 除单选 Choice 外还接受 Noul：多选枚举参数按设计文档拆成多个 Noul
+    assert points["D3"].allowed_primitives == ("choice", "noul")
 
 
 def test_state_has_only_declared_fields_truncated_as_declared() -> None:

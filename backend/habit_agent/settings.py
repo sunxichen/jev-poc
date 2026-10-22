@@ -24,6 +24,8 @@ class ModelsConfig(BaseModel):
     """慢通道：对话模型（关闭思考）。"""
     param_filler: ModelConfig = ModelConfig(name="deepseek-flash", thinking=False)
     """参数填充：便宜、快的对话模型（关闭思考）。"""
+    script: ModelConfig = ModelConfig(name="deepseek-flash", thinking=False)
+    """技能脚本里的模型子调用（DESIGN 8.4）：单点子任务，用便宜、快的对话模型。"""
     forge: ModelConfig = ModelConfig(name="deepseek-v4-pro", thinking=True, reasoning_effort="high")
     """技能工坊：思考模型。"""
 

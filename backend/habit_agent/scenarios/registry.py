@@ -11,11 +11,13 @@ from pathlib import Path
 
 from habit_agent.scenarios.base import Scenario
 from habit_agent.scenarios.s1_report import S1Scenario
+from habit_agent.scenarios.s2_documents import S2Scenario
 from habit_agent.scenarios.s3_tickets import S3Scenario
 
 ScenarioFactory = Callable[[Path], Scenario]
 
 REGISTERED: Mapping[str, ScenarioFactory] = {
     "s1": S1Scenario.create,
+    "s2": S2Scenario.create,
     "s3": S3Scenario.create,
 }

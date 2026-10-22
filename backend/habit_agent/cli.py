@@ -40,6 +40,7 @@ from habit_agent.llm import LLMError
 from habit_agent.llm.deepseek import DeepSeekClient
 from habit_agent.scenarios import ScenarioSet
 from habit_agent.scenarios.s1_report import S1Scenario
+from habit_agent.scenarios.s2_documents import S2Scenario
 from habit_agent.scenarios.s3_tickets import S3Scenario
 from habit_agent.settings import Settings
 from habit_agent.trace import TraceStore
@@ -87,6 +88,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     scenarios = ScenarioSet(
         [
             S1Scenario.create(workdir / "scenarios" / "s1"),
+            S2Scenario.create(workdir / "scenarios" / "s2"),
             # S3 的工单改动和通知记录要跨请求延续，不能每次启动都重置
             S3Scenario.open_or_create(workdir / "scenarios" / "s3"),
         ]

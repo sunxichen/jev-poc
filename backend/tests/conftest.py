@@ -10,6 +10,7 @@ import pytest
 
 from habit_agent.library import SkillLibrary
 from habit_agent.scenarios.s1_report import S1Scenario
+from habit_agent.scenarios.s2_documents import S2Scenario
 from tests.support.fake_llm import Step
 from tests.support.harness import AgentHarness, build_harness
 
@@ -20,6 +21,12 @@ HarnessFactory = Callable[..., AgentHarness]
 def s1(tmp_path: Path) -> S1Scenario:
     """用默认种子数据初始化的 S1 场景（临时目录，每个测试独立）。"""
     return S1Scenario.create(tmp_path / "s1")
+
+
+@pytest.fixture
+def s2(tmp_path: Path) -> S2Scenario:
+    """用默认 mock 文档目录初始化的 S2 场景（临时目录，每个测试独立）。"""
+    return S2Scenario.create(tmp_path / "s2")
 
 
 @pytest.fixture

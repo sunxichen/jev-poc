@@ -1,9 +1,10 @@
 """参数填充（DESIGN 7）：规则解析 → D3（Jev Choice）→ param_filler 模型 → schema 校验。
 
-每个参数记录填充来源：rule、jev_choice（附把握）或 llm。规则只填 `x-fill-by: rule` 的参数；
-D3 只问 `x-fill-by: jev_choice` 且有 enum 的参数，把握不足时交给模型；规则和 D3 都没填上的
-参数（含开放文本参数）一次性交给 param_filler 模型，输出 JSON。最后检查必填参数并按
-params.schema.json 校验。
+每个参数记录填充来源：rule、jev_choice（附把握）或 llm。规则只填 `x-fill-by: rule` 的参数
+（月份、文件夹名）；D3 只问 `x-fill-by: jev_choice` 且有取值域的枚举参数，多选参数（type:
+array，如 S2 的字段列表）按设计文档拆成每个候选值一个 Noul，把握不足时交给模型；规则和
+D3 都没填上的参数（含开放文本参数）一次性交给 param_filler 模型，输出 JSON。最后检查
+必填参数并按 params.schema.json 校验。
 """
 
 from __future__ import annotations
@@ -15,14 +16,14 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
 
-from habit_agent.decision import Decision, DecisionClient, DecisionError, assemble_state
+from habit_agent.decision import Decision, DecisionClient, DecisionError, Question, assemble_state
 from habit_agent.events import EventType
-from habit_agent.fast_path.questions import enum_question
+from habit_agent.fast_path.questions import enum_question, multi_enum_question
 from habit_agent.forge.draft import params_errors
 from habit_agent.library import SkillVersion
 from habit_agent.llm import ChatMessage, LLMClient, LLMError, ModelConfig
 from habit_agent.metering import Meter
-from habit_agent.rules import parse_months
+from habit_agent.rules import parse_directories, parse_months
 from habit_agent.trace import TraceRecorder
 
 Emit = Callable[[EventType, dict[str, Any]], None]
@@ -99,15 +100,20 @@ class ParamFiller:
         enum_params = {
             name: spec
             for name, spec in properties.items()
-            if name not in filled and spec.get("x-fill-by") == "jev_choice" and spec.get("enum")
+            if name not in filled and spec.get("x-fill-by") == "jev_choice" and _enum_values(spec)
         }
         decisions: list[Decision] = []
         if enum_params:
             point = self._decisions.points["D3"]
+            questions = [
+                question
+                for name, spec in enum_params.items()
+                for question in _enum_questions(name, spec)
+            ]
             try:
                 decisions = self._decisions.ask(
                     assemble_state(point, {"request": request_text}),
-                    [enum_question(name, spec) for name, spec in enum_params.items()],
+                    questions,
                     request_id=request_id,
                     trace_id=recorder.trace.trace_id,
                     meter=meter,
@@ -115,16 +121,25 @@ class ParamFiller:
                 )
             except DecisionError as exc:
                 notes.append(f"D3 决策后端不可用（{exc}），枚举参数交给模型填充")
-            for decision in decisions:
-                name = decision.question.id.removeprefix("D3.")
-                if decision.governs and decision.passed and decision.answer.picked is not None:
-                    value = _enum_value(enum_params[name]["enum"], decision.answer.picked)
-                    take(FilledParam(name, value, "jev_choice", decision.answer.winner_prob))
-                elif decision.governs:
-                    notes.append(
-                        f"D3 对 {name} 把握不足（{decision.answer.picked} "
-                        f"{decision.answer.winner_prob:.2f} < {decision.point.threshold:.2f}）"
-                    )
+            by_id = {decision.question.id: decision for decision in decisions}
+            for name, spec in enum_params.items():
+                values = _enum_values(spec)
+                if _is_multi(spec):
+                    taken = _multi_enum_value(name, values, by_id, notes)
+                    if taken is not None:
+                        take(FilledParam(name, taken[0], "jev_choice", taken[1]))
+                else:
+                    decision = by_id.get(f"D3.{name}")
+                    if decision is None or not decision.governs:
+                        continue
+                    if decision.passed and decision.answer.picked is not None:
+                        value = _enum_value(values, decision.answer.picked)
+                        take(FilledParam(name, value, "jev_choice", decision.answer.winner_prob))
+                    else:
+                        notes.append(
+                            f"D3 对 {name} 把握不足（{decision.answer.picked} "
+                            f"{decision.answer.winner_prob:.2f} < {decision.point.threshold:.2f}）"
+                        )
 
         rest = {name: spec for name, spec in properties.items() if name not in filled}
         errors: list[str] = []
@@ -181,12 +196,76 @@ class ParamFiller:
         return {k: v for k, v in data.items() if k in params and v is not None}, None
 
 
+def _enum_values(spec: Mapping[str, Any]) -> list[Any]:
+    """枚举参数的取值域：单选用 `enum`，多选（type: array）用 `items.enum`。"""
+    values = spec.get("enum")
+    if isinstance(values, list) and values:
+        return list(values)
+    if spec.get("type") == "array":
+        items = spec.get("items")
+        if isinstance(items, Mapping):
+            nested = items.get("enum")
+            if isinstance(nested, list) and nested:
+                return list(nested)
+    return []
+
+
+def _is_multi(spec: Mapping[str, Any]) -> bool:
+    return spec.get("type") == "array"
+
+
+def _enum_questions(name: str, spec: Mapping[str, Any]) -> list[Question]:
+    """单选枚举参数一个问题；多选枚举参数按设计文档拆成每个候选值一个 Noul。"""
+    values = _enum_values(spec)
+    if _is_multi(spec):
+        return [multi_enum_question(name, value, index, spec) for index, value in enumerate(values)]
+    return [enum_question(name, spec)]
+
+
+def _multi_enum_value(
+    name: str,
+    values: list[Any],
+    by_id: Mapping[str, Decision],
+    notes: list[str],
+) -> tuple[list[Any], float] | None:
+    """多选参数的取值：每个候选值一个 Noul，yes 概率过阈值算"要"，低于 1-阈值算"不要"。
+
+    中间地带（yes 概率落在两者之间）说明 Jev 对这个取值没把握，此时整个参数交给生成模型：
+    只取"要"的那些会把没把握的字段静默漏掉，结果确认（D4）随后就会失败。一个都没选中时
+    也交给模型。
+    """
+    picked: list[Any] = []
+    probs: list[float] = []
+    threshold: float | None = None
+    unsure = False
+    for index, value in enumerate(values):
+        decision = by_id.get(f"D3.{name}.{index}")
+        if decision is None or not decision.governs:
+            continue
+        threshold = decision.point.threshold
+        if decision.passed:
+            picked.append(value)
+            probs.append(decision.answer.winner_prob)
+        elif decision.answer.winner_prob > 1 - decision.point.threshold:
+            unsure = True
+    if unsure or not picked:
+        if unsure:
+            assert threshold is not None
+            notes.append(f"D3 对 {name} 的取值把握不足（阈值 {threshold:.2f}），整个参数交给模型")
+        return None
+    return picked, min(probs)
+
+
 def _rule_value(spec: Mapping[str, Any], request_text: str, today: date) -> str | None:
-    """规则能唯一确定时返回取值。目前的规则只解析月份，取值须满足参数的 pattern。"""
+    """规则能唯一确定时返回取值。目前支持月份和文件夹名，取值须满足参数的 pattern。"""
     pattern = spec.get("pattern")
     if not isinstance(pattern, str):
         return None
-    candidates = [m for m in parse_months(request_text, today) if re.search(pattern, m)]
+    candidates = [
+        candidate
+        for candidate in (*parse_months(request_text, today), *parse_directories(request_text))
+        if re.search(pattern, candidate)
+    ]
     return candidates[0] if len(candidates) == 1 else None
 
 

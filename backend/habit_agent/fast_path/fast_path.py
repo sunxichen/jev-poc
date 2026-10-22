@@ -87,6 +87,7 @@ class FastPath:
         *,
         llm: LLMClient,
         param_model: ModelConfig,
+        script_model: ModelConfig,
         decisions: DecisionClient,
         library: SkillLibrary,
         scenarios: ScenarioSet,
@@ -102,6 +103,8 @@ class FastPath:
         self._clock = clock
         self._now = now
         self._on_missing_param = on_missing_param
+        self._llm = llm
+        self._script_model = script_model
         self._filler = ParamFiller(llm=llm, model=param_model, decisions=decisions)
 
     def run(
@@ -173,9 +176,17 @@ class _Run:
             usage = self._o._record_use(skill.name, "param_failed")
             return self._fallback("param_invalid", "；".join(fill.errors), usage)
 
-        # 暂存模式（ADR-0004）：有副作用的工具只进暂存清单，D4 通过后才提交
+        # 暂存模式（ADR-0004）：有副作用的工具只进暂存清单，D4 通过后才提交。
+        # 宿主同时注册模型子调用工具（DESIGN 8.4）：脚本里的 sdk.llm() 走同一条 call 消息，
+        # 计量留在主进程，计入本请求的单次成本。
         host = ToolHost(
-            self._o._scenarios.tools(), meter=self._meter, clock=self._o._clock, staging=True
+            self._o._scenarios.tools(),
+            meter=self._meter,
+            clock=self._o._clock,
+            staging=True,
+            llm=self._o._llm,
+            llm_model=self._o._script_model,
+            on_llm_call=self._recorder.llm_call,
         )
         self._emit(
             "script_started",

@@ -7,6 +7,10 @@
   而是用工具的 `preview` 验证参数并记入暂存清单，向调用方返回成功回执；只读工具照常
   执行。结果确认（D4）通过后由 `commit` 按清单真正执行，否则 `discard` 丢弃。
   因此暂存模式下"写后读"看不到写入的效果，技能脚本不能依赖先写后读。
+
+传入 `llm` 与 `llm_model` 时，宿主额外注册一个模型子调用工具（名字 `llm`）：技能脚本
+可以用 `sdk.llm(prompt=...)` 让模型完成单点子任务（例如从一份文档里抽取字段），流程和
+步骤顺序仍由脚本代码固定，每次子调用都在这里计量并写进本请求的计量（DESIGN 8.4）。
 """
 
 from __future__ import annotations
@@ -16,7 +20,27 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from habit_agent.metering import Clock, Meter, default_clock, elapsed_ms
+from habit_agent.llm import ChatMessage, LLMClient, LLMError, ModelConfig
+from habit_agent.metering import Clock, Meter, TokenUsage, default_clock, elapsed_ms
+
+LLM_TOOL_NAME = "llm"
+"""模型子调用工具的名字（DESIGN 8.4：脚本里写 `sdk.llm(...)`）。"""
+
+LLMCallHook = Callable[[str, TokenUsage, int], None]
+"""模型子调用发生时的回调（模型名、token、耗时），用于写进轨迹。"""
+
+_LLM_TOOL_DESCRIPTION = (
+    "让大模型完成一个单点子任务（例如从一份文档的正文里抽取字段），返回模型输出的文本。"
+    "流程和步骤顺序仍由脚本代码固定；每次调用都计入本次请求的计量。"
+)
+_LLM_TOOL_PARAMETERS: dict[str, Any] = {
+    "type": "object",
+    "required": ["prompt"],
+    "properties": {
+        "prompt": {"type": "string", "description": "交给模型的完整提示"},
+        "system": {"type": "string", "description": "可选的系统提示"},
+    },
+}
 
 
 class ToolError(Exception):
@@ -102,6 +126,9 @@ class ToolHost:
         meter: Meter,
         clock: Clock = default_clock,
         staging: bool = False,
+        llm: LLMClient | None = None,
+        llm_model: ModelConfig | None = None,
+        on_llm_call: LLMCallHook | None = None,
     ):
         self._tools: dict[str, Tool] = {}
         for tool in tools:
@@ -113,6 +140,18 @@ class ToolHost:
         self._staging = staging
         self._staged: list[StagedEffect] = []
         self._artifacts: list[dict[str, Any]] = []
+        self._llm = llm
+        self._llm_model = llm_model
+        self._on_llm_call = on_llm_call
+        if llm is not None:
+            if llm_model is None:
+                raise ValueError("注册模型子调用工具（llm）时必须给出 llm_model")
+            self._tools[LLM_TOOL_NAME] = Tool(
+                name=LLM_TOOL_NAME,
+                description=_LLM_TOOL_DESCRIPTION,
+                parameters=_LLM_TOOL_PARAMETERS,
+                func=self._call_model,
+            )
 
     @property
     def tools(self) -> list[Tool]:
@@ -156,6 +195,22 @@ class ToolHost:
         """丢弃暂存清单（不通过或执行异常时），返回被丢弃的条目。外部状态不受影响。"""
         staged, self._staged = self._staged, []
         return staged
+
+    def _call_model(self, prompt: str, system: str | None = None) -> str:
+        """模型子调用工具：调用注入的大模型，计入本次请求的计量，返回输出的文本。"""
+        assert self._llm is not None and self._llm_model is not None
+        messages: list[ChatMessage] = []
+        if system:
+            messages.append(ChatMessage(role="system", content=system))
+        messages.append(ChatMessage(role="user", content=prompt))
+        try:
+            response = self._llm.complete(messages, model=self._llm_model)
+        except LLMError as exc:
+            raise ToolError(f"模型子调用失败：{exc}") from exc
+        self._meter.record_llm(response.usage, response.latency_ms)
+        if self._on_llm_call is not None:
+            self._on_llm_call(response.model, response.usage, response.latency_ms)
+        return response.content or ""
 
     def _stage(self, tool: Tool, args: dict[str, Any], started: float) -> ToolResult:
         """暂存一条副作用：用 preview 验证参数（失败的调用不进清单），记录后返回回执。"""

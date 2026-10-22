@@ -92,6 +92,7 @@ class HabitAgent:
         self._fast_path = FastPath(
             llm=llm,
             param_model=config.models.param_filler,
+            script_model=config.models.script,
             decisions=decisions,
             library=library,
             scenarios=scenarios,
@@ -103,6 +104,7 @@ class HabitAgent:
         self._forge = SkillForge(
             llm=llm,
             model=config.models.forge,
+            script_model=config.models.script,
             library=library,
             scenarios=scenarios,
             traces=traces,

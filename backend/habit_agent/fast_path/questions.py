@@ -1,7 +1,7 @@
 """快通道向 Jev 提的问题：D1 技能匹配、D2 前置条件、D3 枚举参数、D4 结果确认。
 
 问题文本与选项描述用英文（ADR-0003）；枚举取值保持中文原文。问题 id 在一次调用内唯一：
-`D1`、`D2.<技能名>.<序号>`、`D3.<参数名>`、`D4`。
+`D1`、`D2.<技能名>.<序号>`、`D3.<参数名>`（单选）、`D3.<参数名>.<序号>`（多选）、`D4`。
 """
 
 from __future__ import annotations
@@ -64,6 +64,18 @@ def enum_question(name: str, spec: Mapping[str, Any]) -> Question:
         str(value): f"The request means {value} for {name}." for value in spec["enum"]
     }
     return Question(id=f"D3.{name}", point="D3", primitive="choice", text=text, options=options)
+
+
+def multi_enum_question(name: str, value: Any, index: int, spec: Mapping[str, Any]) -> Question:
+    """多选枚举参数的一个候选值：按设计文档拆成独立的 Noul（DESIGN 13.1 的 S2 字段列表）。
+
+    问题 id 用 `D3.<参数名>.<序号>`，序号对应 enum 里的位置，取值本身不用放进 id。
+    """
+    text = f'Does the user\'s request ask for the value "{value}" of the skill parameter "{name}"?'
+    description = spec.get("description")
+    if isinstance(description, str) and description.strip():
+        text += f" Parameter description: {description.strip()}"
+    return Question(id=f"D3.{name}.{index}", point="D3", primitive="noul", text=text)
 
 
 def verify_question() -> Question:

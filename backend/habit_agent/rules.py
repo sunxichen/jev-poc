@@ -1,7 +1,8 @@
 """规则解析：用代码从请求原文里确定格式固定的信息（DESIGN 5.1 第 2 步、7 节第 1 段）。
 
-目前只解析月份：`2026年9月`、`2026-09`、`9月`、`九月`、`本月`、`上个月`。没写年份的
-月份按今天所在的年份补全。结果统一为 `YYYY-MM`，按在请求中出现的顺序去重。
+目前解析两类：月份（`2026年9月`、`2026-09`、`9月`、`九月`、`本月`、`上个月`）和文件夹名
+（`contracts 文件夹` / `archive 目录` 这类写法，S2 的目录参数）。没写年份的月份按今天所在
+的年份补全。月份结果统一为 `YYYY-MM`，按在请求中出现的顺序去重。
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ _YEAR_MONTH = re.compile(r"(?<!\d)(\d{4})\s*(?:年|-|/|\.)\s*(\d{1,2})(?!\d)\s*�
 _MONTH_ONLY = re.compile(r"(?<![\d年\-/.])(\d{1,2})\s*月")
 _CN_MONTH = re.compile(r"(十[一二]?|[一二三四五六七八九])月")
 _RELATIVE = re.compile(r"(本月|这个月|当月|上个月|上月)")
+_DIRECTORY = re.compile(r"([A-Za-z][A-Za-z0-9_\-/]*)\s*(?:文件夹|目录)")
 
 
 def parse_months(text: str, today: date) -> list[str]:
@@ -48,6 +50,16 @@ def parse_months(text: str, today: date) -> list[str]:
         if month not in months:
             months.append(month)
     return months
+
+
+def parse_directories(text: str) -> list[str]:
+    """请求里提到的文件夹名：`contracts 文件夹`、`archive目录` 这类写法，按出现顺序去重。"""
+    names: list[str] = []
+    for match in _DIRECTORY.finditer(text):
+        name = match.group(1).rstrip("/")
+        if name and name not in names:
+            names.append(name)
+    return names
 
 
 def parse_request(text: str, today: date) -> dict[str, str]:

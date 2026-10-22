@@ -95,6 +95,7 @@ class SkillForge:
         *,
         llm: LLMClient,
         model: ModelConfig,
+        script_model: ModelConfig,
         library: SkillLibrary,
         scenarios: ScenarioSet,
         traces: TraceStore,
@@ -118,6 +119,7 @@ class SkillForge:
         self._decisions = decisions
         self._llm = llm
         self._model = model
+        self._script_model = script_model
         self._library = library
         self._scenarios = scenarios
         self._traces = traces
@@ -489,7 +491,13 @@ class SkillForge:
     def _replay_in_place(
         self, script: str, case: RegressionCase, meter: Meter
     ) -> tuple[list[str], dict[str, Any]]:
-        host = ToolHost(self._scenarios.tools(), meter=meter, clock=self._clock)
+        host = ToolHost(
+            self._scenarios.tools(),
+            meter=meter,
+            clock=self._clock,
+            llm=self._llm,
+            llm_model=self._script_model,
+        )
         result = self._executor.run(script, case.params, host)
         extra: dict[str, Any] = {"latency_ms": result.latency_ms, "tool_calls": result.tool_calls}
         if result.error is not None:
