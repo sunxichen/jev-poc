@@ -64,7 +64,9 @@ METRIC_DEFINITIONS: dict[str, str] = {
     "total_cost": (
         "总账 = 一组运行的全部消耗：各条单次成本之和 + 技能工坊（D5/D6 的 Jev 调用、forge 模型、"
         "重放与回归验证的耗时）。估算金额按单价表：单次成本里的大模型 token 按慢通道模型计价，"
-        "技能工坊按 forge 模型计价，Jev 按输入 token 计价。"
+        "技能工坊按 forge 模型计价，Jev 按输入 token 计价。Jev 的调用次数、输入 token 和耗时"
+        "各给三个数：`request_*` 只算请求内（快通道和慢通道的决策调用），`forge_*` 只算技能工坊"
+        "的 D5/D6，不带前缀的是两者合计（与大模型 token、耗时的口径一致）。"
     ),
     "break_even": (
         "回本点 = 快通道组累计总账首次低于基线组累计总账时的用例序号（同一遍内按序号配对）。"
@@ -133,7 +135,9 @@ def case_rows(
                 "skill": result.forge.skill,
                 "version": result.forge.version,
                 "llm_tokens": forge_tokens,
+                "jev_calls": learned.jev_calls,
                 "jev_input_tokens": learned.jev_input_tokens,
+                "jev_ms": learned.jev_ms,
                 "ms": forge_ms,
                 "usd": forge_usd,
             }
@@ -161,6 +165,7 @@ def case_rows(
             "llm_tokens": llm_tokens,
             "jev_calls": cost.jev_calls,
             "jev_input_tokens": cost.jev_input_tokens,
+            "jev_ms": cost.jev_ms,
             "ms": cost.total_ms,
             "clarifications": cost.clarifications,
             "superfluous_heuristic": cost.superfluous_clarifications,
@@ -265,9 +270,20 @@ def summarize(rows: Sequence[Row], eval_set: EvalSet) -> Row:
             "request_llm_tokens": sum(row["llm_tokens"] for row in rows),
             "forge_llm_tokens": sum(forge["llm_tokens"] for forge in forge_rows),
             "llm_tokens": sum(row["total_llm_tokens"] for row in rows),
-            "jev_calls": sum(row["jev_calls"] for row in rows),
+            # Jev 计量分两组：`request_*` 是请求内（快通道和慢通道的决策调用），`forge_*` 是
+            # 技能工坊的 D5/D6；不带前缀的是两者合计，与大模型 token、耗时的口径一致。
+            "request_jev_calls": sum(row["jev_calls"] for row in rows),
+            "forge_jev_calls": sum(forge["jev_calls"] for forge in forge_rows),
+            "jev_calls": sum(row["jev_calls"] for row in rows)
+            + sum(forge["jev_calls"] for forge in forge_rows),
+            "request_jev_input_tokens": sum(row["jev_input_tokens"] for row in rows),
+            "forge_jev_input_tokens": sum(forge["jev_input_tokens"] for forge in forge_rows),
             "jev_input_tokens": sum(row["jev_input_tokens"] for row in rows)
             + sum(forge["jev_input_tokens"] for forge in forge_rows),
+            "request_jev_ms": sum(row["jev_ms"] for row in rows),
+            "forge_jev_ms": sum(forge["jev_ms"] for forge in forge_rows),
+            "jev_ms": sum(row["jev_ms"] for row in rows)
+            + sum(forge["jev_ms"] for forge in forge_rows),
             "request_ms": sum(row["ms"] for row in rows),
             "forge_ms": sum(forge["ms"] for forge in forge_rows),
             "ms": sum(row["total_ms"] for row in rows),
@@ -535,7 +551,17 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             "总账：大模型 token（其中学习）",
             lambda s: f"{_num(s['total']['llm_tokens'])}（{_num(s['total']['forge_llm_tokens'])}）",
         ),
-        ("总账：Jev 输入 token", lambda s: _num(s["total"]["jev_input_tokens"])),
+        (
+            "总账：Jev 调用（其中学习）",
+            lambda s: f"{_num(s['total']['jev_calls'])}（{_num(s['total']['forge_jev_calls'])}）",
+        ),
+        (
+            "总账：Jev 输入 token（其中学习）",
+            lambda s: (
+                f"{_num(s['total']['jev_input_tokens'])}"
+                f"（{_num(s['total']['forge_jev_input_tokens'])}）"
+            ),
+        ),
         (
             "总账：耗时 ms（其中学习）",
             lambda s: f"{_num(s['total']['ms'])}（{_num(s['total']['forge_ms'])}）",

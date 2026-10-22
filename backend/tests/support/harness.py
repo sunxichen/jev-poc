@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from habit_agent.agent import HabitAgent
-from habit_agent.decision import DecisionClient, DecisionPoints, Ledger
+from habit_agent.decision import DecisionBackend, DecisionClient, DecisionPoints, Ledger
 from habit_agent.events import Event, EventBus
 from habit_agent.library import SkillLibrary
 from habit_agent.scenarios import Scenario, ScenarioSet
@@ -52,12 +52,14 @@ def build_harness(
     config: AgentConfig | None = None,
     library: SkillLibrary | None = None,
     decisions: Sequence[DecisionStep] | ScriptedDecisions | None = None,
+    fallback: DecisionBackend | None = None,
     points: DecisionPoints | None = None,
     with_s2: bool = False,
     with_s3: bool = False,
 ) -> AgentHarness:
     """`decisions` 给一串决策步骤时，脚本用完后按宽松默认回答（D5 值得、D6 新建）；
-    要求脚本必须恰好用完时，传入自己构造的 `ScriptedDecisions`。"""
+    要求脚本必须恰好用完时，传入自己构造的 `ScriptedDecisions`。`fallback` 是主后端不可用
+    时切换到的降级后端（11）。"""
     clock = FakeClock()
     llm = ScriptedLLM(script, clock=clock)
     if isinstance(decisions, ScriptedDecisions):
@@ -85,6 +87,7 @@ def build_harness(
             backend,
             points=points or DecisionPoints.load(),
             ledger=ledger,
+            fallback=fallback,
             clock=clock,
             now=lambda: FIXED_NOW,
         ),

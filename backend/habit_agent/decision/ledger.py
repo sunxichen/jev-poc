@@ -1,7 +1,8 @@
 """决策账本：每次决策写一条记录（DESIGN 12；CONTEXT：决策账本）。
 
 用 SQLite 存储，一个问题一行；同一次后端调用的各行共享 `call_id`、耗时和输入 token。
-`outcome*` 字段由请求结束后的回填写入（11），写入时为空。报告和阈值扫描命令也属于 11。
+请求结束后由检查器结论回填 `outcome` / `outcome_reason` / `outcome_ts`（`Ledger.backfill`）。
+报告和阈值扫描见 `habit_agent.decision.analysis`。
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ class LedgerEntry:
     model_version: str
     """后端返回的实际模型版本。"""
     degraded: bool
-    """是否由降级后端作答（降级在后续 ticket 接入，目前恒为 False）。"""
+    """是否由降级后端作答（主后端不可用时切换到 `LLMJudgeBackend`）。"""
     replayed: bool
     """是否由录制回放层返回、没有经过后端。"""
     state_hash: str
@@ -120,15 +121,38 @@ class Ledger:
         with self._connect() as conn:
             conn.executemany(sql, [_to_row(entry) for entry in entries])
 
-    def entries(self, *, decision_id: str | None = None) -> list[LedgerEntry]:
+    def entries(
+        self, *, decision_id: str | None = None, request_id: str | None = None
+    ) -> list[LedgerEntry]:
         sql = f"SELECT {', '.join(_COLUMNS)} FROM decisions"
-        params: tuple[Any, ...] = ()
+        filters: list[str] = []
+        params: list[Any] = []
         if decision_id is not None:
-            sql += " WHERE decision_id = ?"
-            params = (decision_id,)
+            filters.append("decision_id = ?")
+            params.append(decision_id)
+        if request_id is not None:
+            filters.append("request_id = ?")
+            params.append(request_id)
+        if filters:
+            sql += " WHERE " + " AND ".join(filters)
         with self._connect() as conn:
-            rows = conn.execute(sql + " ORDER BY id", params).fetchall()
+            rows = conn.execute(sql + " ORDER BY id", tuple(params)).fetchall()
         return [_from_row(row) for row in rows]
+
+    def backfill(self, request_id: str, *, outcome: str, reason: str | None, ts: str) -> int:
+        """请求结束后回填真实结果（DESIGN 12 的 `outcome` 字段）。
+
+        同一条请求可能有多行（D1/D2、D3、D4、D5/D6 各自一行，跨多次后端调用），全部一起更新。
+        返回更新的行数。`outcome` 是检查器的结论（pass / fail），`reason` 是它的理由。
+        """
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "UPDATE decisions SET outcome = ?, outcome_reason = ?, outcome_ts = ? "
+                "WHERE request_id = ?",
+                (outcome, reason, ts, request_id),
+            )
+            updated = cursor.rowcount
+        return updated
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:

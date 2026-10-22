@@ -15,6 +15,7 @@ from habit_agent.decision import (
     DecisionError,
     DecisionPoints,
     Ledger,
+    LLMJudgeBackend,
     WallClock,
     utc_now,
 )
@@ -64,6 +65,8 @@ def build_demo_runtime(settings: Settings) -> DemoRuntime:
             jev,
             points=DecisionPoints.load(settings.decisions_file),
             ledger=Ledger(workdir / "ledger.sqlite"),
+            # Jev 不可用时切到降级后端，演示不中断（PRD 50）
+            fallback=LLMJudgeBackend(llm, settings.agent.models.judge),
         ),
         config=settings.agent,
     )

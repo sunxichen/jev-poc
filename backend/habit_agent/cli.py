@@ -11,6 +11,11 @@
   uv run habit-agent run "<请求1>" "<请求2>" "<请求3>" --truth ... --env-change rename_amount@2
   # 评测：生成评测集、运行快通道组与基线组、输出报告（见 habit_agent/evals/cli.py）
   uv run habit-agent eval generate | eval run --set <评测集> | eval report --run <目录>
+  # 账本：按决策点报告、在历史上扫描阈值（见 habit_agent/decision/cli.py）
+  uv run habit-agent ledger report --ledger ../runtime/cli/ledger.sqlite
+  uv run habit-agent ledger sweep D1.skill.match --ledger ../runtime/cli/ledger.sqlite
+  # 实验：中英提问对比（ADR-0003，需要真实 key；见 habit_agent/evals/language.py）
+  uv run habit-agent experiment language
 """
 
 from __future__ import annotations
@@ -30,10 +35,13 @@ from habit_agent.decision import (
     DecisionError,
     DecisionPoints,
     Ledger,
+    LLMJudgeBackend,
     RecordReplayBackend,
 )
+from habit_agent.decision.cli import add_ledger_parser, run_ledger_command
 from habit_agent.decision.typesafe import TypeSafeBackend
 from habit_agent.evals.cli import add_eval_parser, run_eval_command
+from habit_agent.evals.language import add_experiment_parser, run_experiment_command
 from habit_agent.events import Event, EventBus
 from habit_agent.library import SkillLibrary
 from habit_agent.llm import LLMError
@@ -79,9 +87,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="在第 N 条请求之前执行 --scenario 场景的环境变化操作 ID（如 rename_amount@2）",
     )
     add_eval_parser(commands)
+    add_experiment_parser(commands)
+    add_ledger_parser(commands)
     args = parser.parse_args(argv)
     if args.command == "eval":
         return run_eval_command(args, parser)
+    if args.command == "experiment":
+        return run_experiment_command(args, parser)
+    if args.command == "ledger":
+        return run_ledger_command(args, parser)
 
     settings = Settings()
     workdir: Path = args.workdir or settings.runtime_dir / "cli"
@@ -125,6 +139,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         RecordReplayBackend(jev, workdir / "recordings" / "jev"),
         points=DecisionPoints.load(settings.decisions_file),
         ledger=Ledger(workdir / "ledger.sqlite"),
+        # Jev 不可用时切到降级后端，请求继续（PRD 50）；账本与事件里标成 degraded
+        fallback=LLMJudgeBackend(llm, settings.agent.models.judge),
     )
 
     events = EventBus()
@@ -232,10 +248,11 @@ def _print_event(event: Event) -> None:
         probs = " · ".join(f"{label} {p:.2f}" for label, p in data["probs"].items())
         verdict = "通过" if data["passed"] else "未通过"
         replayed = "，录制回放" if data["replayed"] else ""
+        degraded = "，降级后端" if data["degraded"] else ""
         print(
             f"    {data['decision_id']}（{data['mode']}）：{probs} → {data['picked']}"
             f"，阈值 {data['threshold']:.2f} {verdict}"
-            f"（{data['model_version']} · {data['latency_ms']} ms{replayed}）"
+            f"（{data['model_version']} · {data['latency_ms']} ms{replayed}{degraded}）"
         )
     elif event.type == "forge_step":
         stage = _FORGE_STAGES[data["stage"]]

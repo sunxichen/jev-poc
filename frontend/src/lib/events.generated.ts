@@ -71,7 +71,7 @@ export interface CostData {
   superfluous_clarifications: number
 }
 
-/** 一个决策问题的判定。`probs`：choice 为各选项概率，noul 为 {"yes": p}。 */
+/** 一个决策问题的判定。`probs`：choice 为各选项概率，noul 为 {"yes": p}。 `degraded` 为真表示主决策后端不可用、这次判定由降级后端（大模型模拟打分）给出。 */
 export interface DecisionMadeData {
   request_id: string
   decision_id: string
@@ -87,6 +87,7 @@ export interface DecisionMadeData {
   backend: string
   model_version: string
   replayed: boolean
+  degraded: boolean
   latency_ms: number
 }
 

@@ -223,6 +223,7 @@ class EvalRunner:
         scenario_factories: Mapping[str, ScenarioFactory],
         config: AgentConfig,
         points: DecisionPoints,
+        fallback_backend: DecisionBackend | None = None,
         clock: Clock = default_clock,
         now: WallClock = utc_now,
         on_case: OnCase | None = None,
@@ -231,6 +232,7 @@ class EvalRunner:
     ):
         self._llm = llm
         self._backend = decision_backend
+        self._fallback = fallback_backend
         self._factories = scenario_factories
         self._config = config
         self._points = points
@@ -293,6 +295,7 @@ class EvalRunner:
                 self._backend,
                 points=self._points,
                 ledger=Ledger(workdir / "ledger.sqlite"),
+                fallback=self._fallback,
                 clock=self._clock,
                 now=self._now,
             ),

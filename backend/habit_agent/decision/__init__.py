@@ -1,6 +1,18 @@
-"""决策客户端、决策点配置与帧、录制回放、决策账本（DESIGN 6、10、12）。"""
+"""决策客户端、决策点配置与帧、录制回放、降级后端、决策账本与报告（DESIGN 6、10、12）。"""
 
+from habit_agent.decision.analysis import (
+    LedgerReport,
+    PointSummary,
+    SweepReport,
+    build_report,
+    render_report,
+    render_sweep,
+    sweep,
+    winner_prob,
+    write_report,
+)
 from habit_agent.decision.client import Decision, DecisionClient
+from habit_agent.decision.judge import LLMJudgeBackend
 from habit_agent.decision.ledger import Ledger, LedgerEntry, WallClock, utc_now
 from habit_agent.decision.points import (
     DecisionConfigError,
@@ -37,16 +49,26 @@ __all__ = [
     "DecisionPoints",
     "FieldSpec",
     "Frame",
+    "LLMJudgeBackend",
     "Ledger",
     "LedgerEntry",
+    "LedgerReport",
+    "PointSummary",
     "Primitive",
     "Question",
     "RawAnswer",
     "RecordReplayBackend",
     "State",
+    "SweepReport",
     "WallClock",
     "assemble_state",
+    "build_report",
     "merge_states",
     "recording_key",
+    "render_report",
+    "render_sweep",
+    "sweep",
     "utc_now",
+    "winner_prob",
+    "write_report",
 ]

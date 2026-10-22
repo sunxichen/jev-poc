@@ -242,7 +242,10 @@ class SkillUpgradedData(_RequestScoped):
 
 
 class DecisionMadeData(_RequestScoped):
-    """一个决策问题的判定。`probs`：choice 为各选项概率，noul 为 {"yes": p}。"""
+    """一个决策问题的判定。`probs`：choice 为各选项概率，noul 为 {"yes": p}。
+
+    `degraded` 为真表示主决策后端不可用、这次判定由降级后端（大模型模拟打分）给出。
+    """
 
     decision_id: str
     question_id: str
@@ -257,6 +260,7 @@ class DecisionMadeData(_RequestScoped):
     backend: str
     model_version: str
     replayed: bool
+    degraded: bool
     latency_ms: int
 
 

@@ -318,6 +318,9 @@ class _Run:
     ) -> SkillVersion | FastPathReport:
         """D1 + D2：选出技能，或给出回退 / 不接手的结论。"""
         points = self._o._decisions.points
+        if points["D1"].mode == "off":
+            # off 不提问：没有 D1 就无法选技能，D2 问了也没用
+            return self._report(hit=False, detail="D1 为 off，快通道不判定也不接手")
         context = {"request": self._text, "parsed": dict(parsed) or None, "facts": list(facts)}
         state = merge_states(
             assemble_state(points["D1"], context), assemble_state(points["D2"], context)

@@ -26,6 +26,8 @@ class ModelsConfig(BaseModel):
     """参数填充：便宜、快的对话模型（关闭思考）。"""
     script: ModelConfig = ModelConfig(name="deepseek-flash", thinking=False)
     """技能脚本里的模型子调用（DESIGN 8.4）：单点子任务，用便宜、快的对话模型。"""
+    judge: ModelConfig = ModelConfig(name="deepseek-flash", thinking=False)
+    """降级决策后端：Jev 不可用时用大模型模拟打分（关闭思考）。"""
     forge: ModelConfig = ModelConfig(name="deepseek-v4-pro", thinking=True, reasoning_effort="high")
     """技能工坊：思考模型。"""
 

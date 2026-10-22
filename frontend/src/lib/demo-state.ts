@@ -38,6 +38,8 @@ export type DecisionView = {
   mode: DecisionMadeData["mode"]
   modelVersion: string
   latencyMs: number
+  /** 主决策后端不可用，这次判定由降级后端（大模型模拟打分）给出。 */
+  degraded: boolean
 }
 
 export type ParamView = {
@@ -536,6 +538,7 @@ function toDecisionView(data: DecisionMadeData): DecisionView {
     mode: data.mode,
     modelVersion: data.model_version,
     latencyMs: data.latency_ms,
+    degraded: data.degraded,
   }
 }
 

@@ -3,6 +3,9 @@
 一个"提问"操作：输入状态和一组问题，返回每个问题的判定。客户端按决策点配置查出
 模式和阈值，算出是否通过，把每个问题写进账本，并计入调用方的计量。模式为 off 的
 决策点不提问，也不记账。
+
+主后端不可用（抛 `DecisionError`）时切到降级后端（`LLMJudgeBackend`），账本与事件里
+把这次调用标成 `degraded`（PRD 50）。请求结束后用检查器结论回填账本（`record_outcome`）。
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from habit_agent.decision.ledger import Ledger, LedgerEntry, WallClock, utc_now
 from habit_agent.decision.points import DecisionPoint, DecisionPoints
 from habit_agent.decision.types import (
     Answer,
+    BackendReply,
     DecisionBackend,
     DecisionError,
     Question,
@@ -40,6 +44,8 @@ class Decision:
     backend: str
     model_version: str
     replayed: bool
+    degraded: bool = False
+    """主后端不可用、由降级后端作答。"""
 
     @property
     def mode(self) -> str:
@@ -65,6 +71,7 @@ class Decision:
             "backend": self.backend,
             "model_version": self.model_version,
             "replayed": self.replayed,
+            "degraded": self.degraded,
             "latency_ms": self.answer.latency_ms,
         }
 
@@ -76,10 +83,12 @@ class DecisionClient:
         *,
         points: DecisionPoints,
         ledger: Ledger,
+        fallback: DecisionBackend | None = None,
         clock: Clock = default_clock,
         now: WallClock = utc_now,
     ):
         self._backend = backend
+        self._fallback = fallback
         self._points = points
         self._ledger = ledger
         self._clock = clock
@@ -89,6 +98,10 @@ class DecisionClient:
     @property
     def points(self) -> DecisionPoints:
         return self._points
+
+    @property
+    def ledger(self) -> Ledger:
+        return self._ledger
 
     def ask(
         self,
@@ -102,7 +115,8 @@ class DecisionClient:
     ) -> list[Decision]:
         """一次后端调用里批量提问。返回模式不为 off 的问题的判定，顺序与输入一致。
 
-        后端失败时抛出 `DecisionError`（降级后端由后续 ticket 接入）。
+        主后端抛 `DecisionError` 且配了降级后端时，改由降级后端作答，结果标成 degraded；
+        两个后端都失败时抛出 `DecisionError`。
         """
         asked = [q for q in questions if self._points[q.point].mode != "off"]
         if not asked:
@@ -120,7 +134,7 @@ class DecisionClient:
                 )
 
         started = self._clock()
-        reply = self._backend.answer(state, asked)
+        backend, reply, degraded = self._answer(state, asked)
         latency_ms = elapsed_ms(self._clock, started)
         missing = [q.id for q in asked if q.id not in reply.answers]
         if missing:
@@ -152,9 +166,10 @@ class DecisionClient:
                 point=point,
                 answer=answer,
                 passed=passed,
-                backend=self._backend.name,
+                backend=backend.name,
                 model_version=reply.model,
                 replayed=reply.replayed,
+                degraded=degraded,
             )
             decisions.append(decision)
             entries.append(
@@ -166,9 +181,9 @@ class DecisionClient:
                     decision_id=point.decision_id,
                     question_id=question.id,
                     mode=point.mode,
-                    backend=self._backend.name,
+                    backend=backend.name,
                     model_version=reply.model,
-                    degraded=False,
+                    degraded=degraded,
                     replayed=reply.replayed,
                     state_hash=state_hash,
                     state_preview=state_json[:STATE_PREVIEW_CHARS],
@@ -190,6 +205,31 @@ class DecisionClient:
             for decision in decisions:
                 emit("decision_made", decision.to_event())
         return decisions
+
+    def record_outcome(self, request_id: str, *, outcome: str, reason: str | None = None) -> int:
+        """请求结束后用检查器结论回填账本的真实结果（PRD 54；DESIGN 12）。
+
+        同一条请求的所有决策行（跨多次后端调用）一起更新；返回更新的行数。
+        """
+        return self._ledger.backfill(
+            request_id, outcome=outcome, reason=reason, ts=self._now().isoformat()
+        )
+
+    def _answer(
+        self, state: Mapping[str, Any], asked: Sequence[Question]
+    ) -> tuple[DecisionBackend, BackendReply, bool]:
+        """调用主后端；失败且配了降级后端时改用它，返回 (实际后端, 答复, 是否降级)。"""
+        try:
+            return self._backend, self._backend.answer(state, asked), False
+        except DecisionError as primary:
+            if self._fallback is None:
+                raise
+            try:
+                return self._fallback, self._fallback.answer(state, asked), True
+            except DecisionError as secondary:
+                raise DecisionError(
+                    f"主决策后端不可用（{primary}），降级后端也不可用（{secondary}）"
+                ) from None
 
 
 def _options(question: Question) -> Any:

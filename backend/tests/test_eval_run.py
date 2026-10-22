@@ -302,7 +302,23 @@ def test_summary_metrics_match_hand_computed_values(
         15600,
         29250,
     )
-    assert total["jev_input_tokens"] == 900 * 5 + 300 + 600 + 300
+    # Jev 分两组：请求内 = 5 条 × 3 次（各 900 tok）+ #3 的 1 次（300）+ #5 的 2 次（600）；
+    # 工坊 = #1 的 D5 一次（300 tok）；不带前缀的是两者之和。
+    assert (total["request_jev_calls"], total["request_jev_input_tokens"]) == (
+        18,
+        900 * 5 + 300 + 600,
+    )
+    assert (total["forge_jev_calls"], total["forge_jev_input_tokens"]) == (1, 300)
+    assert (total["jev_calls"], total["jev_input_tokens"]) == (19, 900 * 5 + 300 + 600 + 300)
+    assert (
+        total["jev_calls"],
+        total["jev_input_tokens"],
+        total["jev_ms"],
+    ) == (
+        total["request_jev_calls"] + total["forge_jev_calls"],
+        total["request_jev_input_tokens"] + total["forge_jev_input_tokens"],
+        total["request_jev_ms"] + total["forge_jev_ms"],
+    )
     assert (total["request_ms"], total["forge_ms"], total["ms"]) == (5800, 40250, 46050)
     # 金额：6 步慢通道 0.66；1 步 0.11；每次 Jev 0.003；每次学习 0.96
     assert total["request_usd"] == pytest.approx(0.66 + 0.11 + 0.666 + 0.003 + 0.009 * 5)
@@ -390,6 +406,9 @@ def test_report_files_carry_definitions_and_per_case_cumulative_data(
     assert "| 同类请求快通道命中率 | ≥ 60% | 66.7% | 达标 |" in markdown
     assert "| 陷阱拒绝率 | ≥ 90% | 50.0% | 未达标 |" in markdown
     assert "| r1 | 第 7 条 | 第 7 条 | 未回本 |" in markdown
+    # Jev 三组数字并排（含工坊的那一份写在括号里），口径与大模型 token、耗时一致
+    assert "| 总账：Jev 调用（其中学习） | 19（1） |" in markdown
+    assert "| 总账：Jev 输入 token（其中学习） | 5,700（300） |" in markdown
 
 
 # ---------------------------------------------------------------- S3（有副作用的场景）

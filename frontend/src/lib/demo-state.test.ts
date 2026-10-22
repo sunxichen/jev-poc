@@ -18,6 +18,7 @@ import {
   clarifiedHit,
   coldStart,
   cost,
+  decision,
   fastHit,
   matched,
   repair,
@@ -123,6 +124,27 @@ describe("命中：快通道决策归约与对照", () => {
     // D1+D2 一次调用 480 ms，D3 300 ms，D4 200 ms
     expect(fast.jevMs).toBe(980)
     expect(request.slow).toEqual([])
+  })
+
+  it("主后端不可用而降级的判定在界面里标明", () => {
+    const script = new EventScript()
+    coldStart(script).learn()
+    script.busy("request").emit("request_received", {
+      request_id: "req_0009",
+      text: "统计华南区8月的销售额，做成表格",
+      scenario: null,
+    })
+    script.emit(
+      "decision_made",
+      decision("req_0009", "D1.skill.match", "D1", { monthly_dept_sales_table: 0.91, "none-of-the-above": 0.09 }, "monthly_dept_sales_table", 0.8, 2100, true),
+    )
+    const fast = current(reduceEvents(script.events)).fast!
+    expect(fast.match).toMatchObject({
+      degraded: true,
+      modelVersion: "deepseek-flash",
+      picked: "monthly_dept_sales_table",
+      passed: true,
+    })
   })
 
   it("慢通道一栏用学会这个技能的那次冷启动做对照", () => {

@@ -195,7 +195,7 @@ function decisionInfo(decision: DecisionView): string {
     .map(([label, p]) => `  ${label}: ${Math.round(p * 100)}%`)
     .join("\n")
   return [
-    `${decision.decisionId}（${decision.mode}）`,
+    `${decision.decisionId}（${decision.mode}）${decision.degraded ? "· 降级后端" : ""}`,
     `阈值 ${Math.round(decision.threshold * 100)}% · ${decision.passed ? "通过" : "未通过"}`,
     `${decision.modelVersion} · ${decision.latencyMs} ms`,
     decision.question,

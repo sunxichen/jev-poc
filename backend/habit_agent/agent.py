@@ -81,6 +81,7 @@ class HabitAgent:
         self._library = library
         self._traces = traces
         self._events = events
+        self._decisions = decisions
         self._clock = clock
         self._today = today
         executor = executor or SkillExecutor(
@@ -159,8 +160,11 @@ class HabitAgent:
             )
             if fast.hit:
                 assert fast.outcome is not None
-                return self._finish(
-                    request, request_id, started, meter, recorder, fast.outcome, emit, fast=fast
+                return self._record_outcome(
+                    request_id,
+                    self._finish(
+                        request, request_id, started, meter, recorder, fast.outcome, emit, fast=fast
+                    ),
                 )
             recorder.final({"fallback_reason": fast.fallback_reason, "detail": fast.detail}, None)
             self._traces.save(recorder.trace)
@@ -196,7 +200,7 @@ class HabitAgent:
                     emit=emit,
                     facts=facts,
                 )
-                return replace(result, forge=report)
+                return self._record_outcome(request_id, replace(result, forge=report))
             report = self._forge.distill(
                 request_text=request.text,
                 scenario_id=request.scenario,
@@ -207,6 +211,19 @@ class HabitAgent:
                 facts=facts,
             )
             result = replace(result, forge=report)
+        return self._record_outcome(request_id, result)
+
+    def _record_outcome(self, request_id: str, result: RequestResult) -> RequestResult:
+        """请求结束后用检查器结论回填账本的真实结果（PRD 54；DESIGN 12）。
+
+        技能工坊的 D5/D6 也写这条请求的账本，所以回填放在最后一步（工坊之后）。没有检查器
+        结论（请求没带真实参数）时留空：没有真实结果可回填。
+        """
+        check = result.check
+        if check is not None:
+            self._decisions.record_outcome(
+                request_id, outcome=check.verdict, reason="；".join(check.reasons) or None
+            )
         return result
 
     def _finish(

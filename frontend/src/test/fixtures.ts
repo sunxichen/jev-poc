@@ -126,6 +126,7 @@ export function decision(
   picked: string | null,
   threshold: number,
   latency = 480,
+  degraded = false,
 ): EventDataMap["decision_made"] {
   const primitive = "yes" in probs ? "noul" : "choice"
   const prob = primitive === "noul" ? probs.yes : probs[picked ?? ""]
@@ -141,10 +142,11 @@ export function decision(
     score: null,
     threshold,
     passed: prob >= threshold,
-    backend: "typesafe",
-    model_version: "jev-1.14.0",
+    backend: degraded ? "llm_judge" : "typesafe",
+    model_version: degraded ? "deepseek-flash" : "jev-1.14.0",
     replayed: false,
     latency_ms: latency,
+    degraded,
   }
 }
 

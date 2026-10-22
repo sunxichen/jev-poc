@@ -157,7 +157,13 @@ def test_ledger_entry_has_every_design_field(harness_factory: HarnessFactory) ->
         "confidence": 0.9,
         "probabilities": {"new": 0.9, f"merge:{S1_SKILL_NAME}": 0.05, "discard": 0.05},
     }
-    assert (d5.outcome, d5.outcome_reason, d5.outcome_ts) == (None, None, None)
+    # 请求结束后用检查器结论回填（11）：这条请求检查 pass，所以 outcome 是 pass
+    assert (d5.outcome, d5.outcome_reason, d5.outcome_ts) == (
+        "pass",
+        None,
+        FIXED_NOW.isoformat(),
+    )
+    assert (d6.outcome, d6.outcome_ts) == ("pass", FIXED_NOW.isoformat())
 
 
 def test_discard_from_d6_generates_no_skill(harness_factory: HarnessFactory) -> None:

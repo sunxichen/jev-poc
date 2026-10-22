@@ -20,7 +20,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from habit_agent.decision import DecisionError, DecisionPoints
+from habit_agent.decision import DecisionError, DecisionPoints, LLMJudgeBackend
 from habit_agent.decision.typesafe import TypeSafeBackend
 from habit_agent.evals.eval_set import EnvChangeStep, EvalSet
 from habit_agent.evals.generator import (
@@ -176,6 +176,7 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
     runner = EvalRunner(
         llm=llm,
         decision_backend=jev,
+        fallback_backend=LLMJudgeBackend(llm, settings.agent.models.judge),
         scenario_factories=REGISTERED,
         config=settings.agent,
         points=DecisionPoints.load(settings.decisions_file),
