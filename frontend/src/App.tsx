@@ -8,7 +8,8 @@ import { TopBar } from "@/components/demo/TopBar"
 import { useDemoStream } from "@/hooks/useDemoStream"
 import { useScript } from "@/hooks/useScript"
 import { submitRequest } from "@/lib/api"
-import { conclusion, currentRequest } from "@/lib/demo-view"
+import { currentRequest } from "@/lib/demo-view"
+import { verdict } from "@/lib/verdict"
 
 export default function App() {
   const state = useDemoStream()
@@ -25,7 +26,7 @@ export default function App() {
           fastPath={controls.switches?.fast_path ?? null}
           onToggleFastPath={() => void controls.toggleFastPath()}
         />
-        <ConclusionBar conclusion={conclusion(state)} />
+        <ConclusionBar conclusion={verdict(state)} />
         <div className="flex min-h-0 flex-1">
           <ScriptPanel state={state} controls={controls} />
           <main className="min-w-0 flex-1 overflow-y-auto">

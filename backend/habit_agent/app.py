@@ -25,6 +25,13 @@ from habit_agent.demo_service import (
     UnknownEnvChange,
 )
 from habit_agent.settings import Settings
+from habit_agent.skill_catalog import (
+    UnknownSkill,
+    UnknownVersion,
+    list_skills,
+    skill_diff,
+    skill_history,
+)
 
 
 def _strip_required(value: str) -> str:
@@ -105,6 +112,14 @@ def _guarded(action: Callable[[], Any]) -> Any:
         return JSONResponse(status_code=404, content={"error": "unknown", "message": exc.args[0]})
     except RuntimeUnavailable as exc:
         return JSONResponse(status_code=503, content={"error": "unavailable", "message": str(exc)})
+    except UnknownSkill as exc:
+        return JSONResponse(
+            status_code=404, content={"error": "unknown_skill", "message": exc.args[0]}
+        )
+    except UnknownVersion as exc:
+        return JSONResponse(
+            status_code=404, content={"error": "unknown_version", "message": exc.args[0]}
+        )
 
 
 def create_app(settings: Settings | None = None, service: DemoService | None = None) -> FastAPI:
@@ -209,6 +224,23 @@ def create_app(settings: Settings | None = None, service: DemoService | None = N
     @app.put("/api/switches")
     def set_switches(body: SwitchesBody) -> dict[str, bool]:
         return demo.set_switches(fast_path=body.fast_path)
+
+    # ---------------------------------------------------------------- 技能库
+
+    @app.get("/api/skills", response_model=None)
+    def skills() -> Any:
+        """技能库面板：每个技能的当前版本、状态、版本号和命中 / 成功次数。"""
+        return _guarded(lambda: {"skills": list_skills(demo.library())})
+
+    @app.get("/api/skills/{name}/history", response_model=None)
+    def history(name: str) -> Any:
+        """版本时间线：归纳入库、每次升级、被棘轮拦下的升级、停用。"""
+        return _guarded(lambda: skill_history(demo.library(), name))
+
+    @app.get("/api/skills/{name}/diff", response_model=None)
+    def diff(name: str, from_version: int | None = None, to_version: int | None = None) -> Any:
+        """两个版本快照之间的 unified diff；默认比较上一个版本和当前版本。"""
+        return _guarded(lambda: skill_diff(demo.library(), name, from_version, to_version))
 
     # ---------------------------------------------------------------- 事件流
 

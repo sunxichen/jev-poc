@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react"
 
 import { SectionTitle } from "@/components/demo/primitives"
+import { SkillLibraryPanel } from "@/components/demo/SkillLibraryPanel"
 import type { ScriptControls } from "@/hooks/useScript"
 import { resetDemo, runNextStep, skipStep, type ScriptStep } from "@/lib/api"
 import type { DemoState } from "@/lib/demo-state"
-import { forgeSentence } from "@/lib/demo-view"
 import { STEP_LABELS, nextAction, roundStatus } from "@/lib/script-view"
 import { cn } from "@/lib/utils"
+
+export { EvolutionPanel } from "@/components/demo/EvolutionPanel"
 
 const ROUND_MARKS = { done: "✓", current: "▸", pending: "·" } as const
 
@@ -136,12 +138,7 @@ export function ScriptPanel({ state, controls }: { state: DemoState; controls: S
         </div>
       </div>
 
-      <div>
-        <SectionTitle>技能库</SectionTitle>
-        <div className="mt-3 text-small leading-relaxed text-stone">
-          技能列表、版本和成功率即将接入。
-        </div>
-      </div>
+      <SkillLibraryPanel state={state} />
 
       <div className="mt-auto flex flex-col gap-1">
         <button
@@ -159,53 +156,6 @@ export function ScriptPanel({ state, controls }: { state: DemoState; controls: S
         </button>
         <div className="text-tiny leading-relaxed text-silver">清空技能库，恢复初始数据，剧本回到第一步。</div>
       </div>
-    </aside>
-  )
-}
-
-type TimelineItem =
-  | { kind: "learned"; key: string; position: number; number: number; sentence: string }
-  | { kind: "env"; key: string; position: number; title: string; changed: boolean }
-
-export function EvolutionPanel({ state }: { state: DemoState }) {
-  const learned: TimelineItem[] = state.requests.flatMap((request, index) =>
-    request.forge
-      ? [{ kind: "learned" as const, key: request.id, position: index + 1, number: index + 1, sentence: forgeSentence(request) || "学习结束" }]
-      : [],
-  )
-  // 环境变化排在它之前最后一条请求的后面
-  const changes: TimelineItem[] = state.envChanges.map((change, i) => ({
-    kind: "env" as const,
-    key: `env-${i}`,
-    position: change.afterRequests + 0.5,
-    title: change.title,
-    changed: change.changed,
-  }))
-  const items = [...learned, ...changes].sort((a, b) => b.position - a.position)
-  return (
-    <aside className="flex w-[22.5rem] shrink-0 flex-col gap-4 overflow-y-auto border-l border-line px-5 py-5">
-      <SectionTitle>技能进化</SectionTitle>
-      {items.length === 0 ? (
-        <div className="text-small text-stone">还没有学习记录。从头想一遍并做对之后，系统会在这里学习。</div>
-      ) : (
-        <ul className="flex flex-col gap-3">
-          {items.map((item) =>
-            item.kind === "learned" ? (
-              <li key={item.key} className="text-small leading-relaxed text-warm">
-                <span className="text-tiny text-stone">第 {item.number} 条请求 · </span>
-                {item.sentence}
-              </li>
-            ) : (
-              <li key={item.key} className="rounded-sm bg-code px-2 py-1.5 text-small leading-relaxed text-olive">
-                <span className="text-tiny">环境变化 · </span>
-                {item.title}
-                {item.changed ? "" : "（之前已改过）"}
-              </li>
-            ),
-          )}
-        </ul>
-      )}
-      <div className="text-tiny text-silver">版本时间线与差异即将接入。</div>
     </aside>
   )
 }

@@ -55,10 +55,11 @@ def build_demo_runtime(settings: Settings) -> DemoRuntime:
             S3Scenario.open_or_create(workdir / "scenarios" / "s3"),
         ]
     )
+    library = SkillLibrary(workdir / "skills")
     agent = HabitAgent(
         llm=llm,
         scenarios=scenarios,
-        library=SkillLibrary(workdir / "skills"),
+        library=library,
         traces=TraceStore(workdir / "traces"),
         events=events,
         decisions=DecisionClient(
@@ -75,7 +76,9 @@ def build_demo_runtime(settings: Settings) -> DemoRuntime:
         llm.close()
         jev.close()
 
-    return DemoRuntime(agent=agent, events=events, scenarios=scenarios, close=close)
+    return DemoRuntime(
+        agent=agent, events=events, scenarios=scenarios, library=library, close=close
+    )
 
 
 def reset_demo_workdir(settings: Settings, *, now: WallClock = utc_now) -> str | None:

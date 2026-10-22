@@ -167,7 +167,7 @@ describe("命中：快通道决策归约与对照", () => {
     expect(conclusion(state)).toEqual({
       tone: "result",
       headline: "这次省了 92% 的 token，快了 11 倍",
-      detail: "凭经验直接办用了 3.1 秒、1,240 token；同类请求上次从头想一遍用了 34.6 秒、15,800 token。",
+      detail: "凭经验直接办用了 3.1 秒、1,240 token；对照第 1 条请求（同类请求最近一次从头想一遍）用了 34.6 秒、15,800 token。",
     })
     const saved = savings(request, slowReference(state, request))!
     expect(Math.round(saved.tokenSaved * 100)).toBe(92)
@@ -242,7 +242,7 @@ describe("回退：快通道放弃后慢通道接手同一条请求", () => {
     expect(conclusion(state)).toEqual({
       tone: "result",
       headline: "经验不适用（前提不满足），改为从头想一遍",
-      detail: "从头想了 1 轮，用了 4.1 秒、3,100 token。",
+      detail: "从头想了 1 轮，这次一共用了 4.7 秒、3,500 token。",
     })
   })
 })
@@ -297,7 +297,7 @@ describe("反问：问题和回答出现在对应通道", () => {
     expect(conclusion(state)).toEqual({
       tone: "result",
       headline: "凭经验直接办完成",
-      detail: "凭经验直接办用了 3.4 秒、1,290 token。途中反问了 1 次。",
+      detail: "凭经验直接办用了 3.4 秒、1,290 token。还没有同类请求从头想一遍的计量，不做对比。途中反问了 1 次。",
     })
   })
 
@@ -333,7 +333,7 @@ describe("暂存清单：先列出打算做的事，核对后提交或丢弃", (
     expect(request.fast!.effects).toMatchObject({ status: "committed", ok: true, reason: null })
     const rows = stageRows(request, slowReference(state, request))
     expect(rows[3].fast.map((i) => i.kind)).toEqual(["summary", "effects"])
-    expect(conclusion(state).detail).toBe("凭经验直接办用了 2.0 秒、300 token。D4 核对通过后执行了 3 项操作。")
+    expect(conclusion(state).detail).toBe("凭经验直接办用了 2.0 秒、300 token。还没有同类请求从头想一遍的计量，不做对比。D4 核对通过后执行了 3 项操作。")
   })
 
   it("D4 不通过：暂存清单标为已丢弃，界面转入慢通道", () => {

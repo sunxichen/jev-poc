@@ -35,6 +35,7 @@ from habit_agent.demo_script import AnswerStep, DemoScript, EnvStep, RequestStep
 from habit_agent.event_schema import BusyActivity
 from habit_agent.events import Event, EventBus, EventType
 from habit_agent.heartbeat import HEARTBEAT_EVENT, sse_message
+from habit_agent.library import SkillLibrary
 from habit_agent.scenarios import EnvChange, ScenarioSet
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,8 @@ class DemoRuntime:
     agent: HabitAgent
     events: EventBus
     scenarios: ScenarioSet | None = None
+    library: SkillLibrary | None = None
+    """agent 用的同一个技能库，供技能库面板和技能进化区域读取。"""
     close: Callable[[], None] = field(default=_no_op)
 
 
@@ -358,6 +361,12 @@ class DemoService:
         if cursor >= len(steps):
             raise ScriptFinished()
         return steps[cursor][1]
+
+    # ------------------------------------------------------------ 技能库
+
+    def library(self) -> SkillLibrary | None:
+        """当前演示环境的技能库（运行时不可用时抛 `RuntimeUnavailable`）。"""
+        return self._ensure_runtime().library
 
     # ------------------------------------------------------------ 开关
 

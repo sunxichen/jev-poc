@@ -22,6 +22,7 @@ import {
   type ScriptErrorData,
   type StagedEffectData,
 } from "@/lib/events.generated"
+import { initialEvolution, reduceEvolution, type EvolutionState } from "@/lib/evolution"
 
 export type StageId = "understand" | "explore" | "fetch" | "produce" | "verify"
 
@@ -168,6 +169,8 @@ export type DemoState = {
   requests: RequestView[]
   awaiting: AwaitingView | null
   envChanges: EnvChangeView[]
+  /** 技能进化：每次学习（归纳 / 修复 / 合并）的步骤和结果，见 `lib/evolution.ts`。 */
+  evolution: EvolutionState
   /** 收到过几次 demo_reset；界面据此重新拉取剧本位置和开关。 */
   resets: number
   lastSeq: number
@@ -181,6 +184,7 @@ export const initialDemoState: DemoState = {
   requests: [],
   awaiting: null,
   envChanges: [],
+  evolution: initialEvolution,
   resets: 0,
   lastSeq: 0,
   lastType: null,
@@ -233,7 +237,8 @@ export function parseEvent(raw: string): HabitEvent | null {
 export function reduceEvent(state: DemoState, event: HabitEvent): DemoState {
   if (event.seq <= state.lastSeq) return state
   const next = applyEvent(settleAwaiting(state, event), event)
-  return { ...next, lastSeq: event.seq, lastType: event.type }
+  const evolution = reduceEvolution(state.evolution, event)
+  return { ...next, evolution, lastSeq: event.seq, lastType: event.type }
 }
 
 /**

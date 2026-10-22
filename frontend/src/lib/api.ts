@@ -27,7 +27,7 @@ export type ScriptState = {
 
 export type Switches = { fast_path: boolean }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<ApiResult<T>> {
+export async function call<T>(method: string, path: string, body?: unknown): Promise<ApiResult<T>> {
   let response: Response
   try {
     response = await fetch(path, {

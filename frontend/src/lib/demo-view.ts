@@ -104,24 +104,37 @@ export function fastTotals(request: RequestView): LaneTotals | null {
 
 // ---------------------------------------------------------------- 对照
 
-export type Reference = { request: RequestView; number: number; own: boolean }
+/**
+ * `comparable`：可以拿来算"省了多少"的对照，即同类请求（学进了同一个技能）最近一次
+ * 完整走慢通道的那条。它的计量就是从头想一遍的代价；先试经验又回退的请求，计量里混着
+ * 快通道那部分，所以只用来展示步骤，不用来算节省。
+ */
+export type Reference = { request: RequestView; number: number; own: boolean; comparable: boolean }
 
 /**
- * 慢通道一栏展示谁的步骤：这条请求自己走了慢通道就展示自己；凭经验直接办时，展示
- * 归纳出这个技能的那次从头想一遍（找不到就用最近一次），作为对照。
+ * 慢通道一栏展示谁的步骤：这条请求自己走了慢通道就展示自己；凭经验直接办时，优先展示
+ * 同类请求最近一次从头想一遍（通常是归纳出这个技能的冷启动），其次是修复过这个技能的
+ * 那次，最后才是最近任意一次从头想。
  */
 export function slowReference(state: DemoState, request: RequestView): Reference | null {
   const index = state.requests.indexOf(request)
   if (request.slow.length > 0 || request.phase === "slow") {
-    return { request, number: index + 1, own: true }
+    return { request, number: index + 1, own: true, comparable: false }
   }
   if (!request.fast) return null
   const skill = request.fast.script?.skill ?? request.fast.match?.picked ?? null
   const earlier = state.requests.slice(0, Math.max(index, 0))
   const withSlow = (r: RequestView) => r.slow.length > 0 && r.phase === "done"
-  const source = findLast(earlier, (r) => withSlow(r) && r.forge?.skill?.name === skill)
-  const latest = source ?? findLast(earlier, withSlow)
-  return latest ? { request: latest, number: state.requests.indexOf(latest) + 1, own: false } : null
+  const sameKind = (r: RequestView) => withSlow(r) && skill !== null && r.forge?.skill?.name === skill
+  const comparable = findLast(earlier, (r) => sameKind(r) && r.path === "slow" && r.cost !== null)
+  const latest = comparable ?? findLast(earlier, sameKind) ?? findLast(earlier, withSlow)
+  if (!latest) return null
+  return {
+    request: latest,
+    number: state.requests.indexOf(latest) + 1,
+    own: false,
+    comparable: latest === comparable,
+  }
 }
 
 function findLast<T>(items: T[], predicate: (item: T) => boolean): T | undefined {
@@ -231,16 +244,18 @@ export type Savings = {
   speedup: number
 }
 
+/** 节省比例只用两条请求各自的计量（metrics_updated 的单次成本）计算；没有可比的对照时为 null。 */
 export function savings(request: RequestView, reference: Reference | null): Savings | null {
-  if (request.path !== "fast_hit" || !reference || reference.own || !request.cost) return null
-  const slow = slowTotals(reference.request.slow)
+  if (request.path !== "fast_hit" || !reference?.comparable || !request.cost) return null
+  const metered = reference.request.cost
+  if (!metered) return null
+  const slow = { ms: metered.total_ms, tokens: totalTokens(metered) }
   const fast = { ms: request.cost.total_ms, tokens: totalTokens(request.cost) }
-  const slowTokens = slow.tokens ?? 0
-  if (slowTokens <= 0 || slow.ms <= 0 || fast.ms <= 0) return null
+  if (slow.tokens <= 0 || slow.ms <= 0 || fast.ms <= 0) return null
   return {
     fast,
-    slow: { ms: slow.ms, tokens: slowTokens },
-    tokenSaved: 1 - fast.tokens / slowTokens,
+    slow,
+    tokenSaved: 1 - fast.tokens / slow.tokens,
     timeSaved: 1 - fast.ms / slow.ms,
     speedup: slow.ms / fast.ms,
   }
@@ -331,7 +346,10 @@ export function conclusion(state: DemoState): Conclusion {
       ? `凭经验直接办用了 ${formatSeconds(totals.ms)}、${formatTokens(totals.tokens ?? 0)} token`
       : "凭经验直接办完成"
     const done = asked + effectsSentence(request)
-    if (!saved) return { tone: "result", headline: "凭经验直接办完成", detail: `${own}。${done}` }
+    if (!saved) {
+      const none = reference?.comparable ? "" : "还没有同类请求从头想一遍的计量，不做对比。"
+      return { tone: "result", headline: "凭经验直接办完成", detail: `${own}。${none}${done}` }
+    }
     const parts = [] as string[]
     if (saved.tokenSaved > 0) parts.push(`省了 ${formatPercent(saved.tokenSaved)} 的 token`)
     if (saved.speedup >= 1.1) parts.push(`快了 ${formatSpeedup(saved.speedup)} 倍`)
@@ -339,12 +357,17 @@ export function conclusion(state: DemoState): Conclusion {
       tone: "result",
       headline: parts.length > 0 ? `这次${parts.join("，")}` : "凭经验直接办完成",
       detail:
-        `${own}；同类请求上次从头想一遍用了 ` +
+        `${own}；对照第 ${reference!.number} 条请求（同类请求最近一次从头想一遍）用了 ` +
         `${formatSeconds(saved.slow.ms)}、${formatTokens(saved.slow.tokens)} token。${done}`,
     }
   }
-  const slow = slowTotals(request.slow)
-  const effort = `从头想了 ${request.slow.length} 轮，用了 ${formatSeconds(slow.ms)}、${formatTokens(slow.tokens ?? 0)} token。`
+  const metered = request.cost
+    ? `用了 ${formatSeconds(request.cost.total_ms)}、${formatTokens(totalTokens(request.cost))} token`
+    : ""
+  const effort =
+    request.path === "fast_fallback"
+      ? `从头想了 ${request.slow.length} 轮${metered ? `，这次一共${metered}` : ""}。`
+      : `从头想了 ${request.slow.length} 轮${metered ? `，${metered}` : ""}。`
   if (request.path === "fast_fallback" && request.fallbackReason) {
     return {
       tone: "result",
