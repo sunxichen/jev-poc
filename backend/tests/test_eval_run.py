@@ -570,3 +570,36 @@ def test_an_unexpected_error_in_one_case_does_not_stop_the_run(
     assert results[1].error == "RuntimeError: boom"
     assert results[1].verdict == "fail"
     assert llm.remaining == 0 and decisions.remaining == 0
+
+
+def test_cli_parallel_runs_each_lane_with_its_own_clients(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--parallel`：两组同时跑，每组各建一套大模型 / Jev 客户端（与 16 的后台评测相同）。"""
+    small = eval_set(CASES[:2], env_changes=())
+    small_path = small.dump(tmp_path / "sets" / "tiny.jsonl")
+    fast_llm = ScriptedLLM([*s1_cold_start_script(A), forge_reply(s1_skill(A))])
+    fast_jev = ScriptedDecisions([{"D5": noul(0.9)}, match(SKILL), enums(B), verified()])
+    baseline_llm = ScriptedLLM([*s1_cold_start_script(A), *s1_cold_start_script(B)])
+    baseline_jev = ScriptedDecisions([])
+    llms = iter([fast_llm, baseline_llm])
+    jevs = iter([fast_jev, baseline_jev])
+    monkeypatch.setattr(
+        eval_cli.DeepSeekClient, "from_settings", classmethod(lambda cls, s: _Closing(next(llms)))
+    )
+    monkeypatch.setattr(
+        eval_cli.TypeSafeBackend, "from_settings", classmethod(lambda cls, s: _Closing(next(jevs)))
+    )
+    out = tmp_path / "run"
+
+    code = main(["eval", "run", "--set", str(small_path), "--out", str(out), "--parallel"])
+
+    assert code == 0
+    printed = capsys.readouterr().out
+    assert "[快通道组 r1] #2 s1 normal → fast_hit" in printed
+    assert "[基线组 r1] #2 s1 normal → slow" in printed
+    assert fast_llm.remaining == 0 and fast_jev.remaining == 0
+    assert baseline_llm.remaining == 0
+    run = EvalRun.load(out)
+    assert [r.path for r in run.lane_run("fast", 1).results] == ["slow", "fast_hit"]  # type: ignore[union-attr]
+    assert (out / "report.json").exists()

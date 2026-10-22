@@ -26,10 +26,14 @@ D1:
         reason: 候选技能的 when_to_use / not_for 作为 Choice 选项传入，不重复放进状态
 
 D2:
+  # 阈值 0.70 → 0.40（18 校准，默认评测集影子运行）：真实 Jev 对"请求没提到的条件"（如没说
+  # 部门、没说字段时的"是否只涉及一个部门 / 是否不要求分析"）给 yes 0.24–0.53，0.70 下这些
+  # 同类请求被拦下；该拦的前置不满足用例 D2 都 ≤ 0.20。0.40 多接管 2 条、误匹配仍为 0。
+  # 改问题措辞（"没提到算满足"）能抬高前者，但也把前置不满足用例抬到 0.48，未采用。
   name: skill.precondition
   mode: "active"
   primitive: noul
-  threshold: 0.70
+  threshold: 0.40
   frame:
     include:
       request: {max_chars: 2000}
@@ -57,10 +61,12 @@ D3:
         reason: 每个枚举参数单独判断，其他参数的取值会带来干扰
 
 D4:
+  # 阈值 0.60 → 0.65（18 校准）：影子运行里唯一一条执行结果判 fail 的快通道用例 yes 0.59，
+  # 判 pass 的最低 0.72；取两者中间，两侧都留出余量。
   name: result.verify
   mode: "active"
   primitive: noul
-  threshold: 0.60
+  threshold: 0.65
   frame:
     include:
       request: {max_chars: 2000}
@@ -109,12 +115,14 @@ D6:
 D7:
   # 入口裁剪（DESIGN 11）：只有界面上的「入口裁剪」开关打开（默认关闭，AgentConfig.pruning_enabled）
   # 时才会提问。慢通道的长工具输出按块切分，每块问一次"这一段对完成当前任务是否仍然需要？"。
-  # 判定通过 = 保留；yes 概率低于阈值才把这一块移出上下文（"yes < 0.30 才移出"）。
+  # 判定通过 = 保留；yes 概率低于阈值才把这一块移出上下文（DESIGN 初始值"yes < 0.30 才移出"）。
   # 含报错关键词的行和完全重复的行由代码按规则处理，不交给 Jev。
+  # 阈值 0.30 → 0.50（18 校准）：真实 Jev 对明显无关的数据块也给 yes 0.30–0.64，0.30 下几乎
+  # 不移出任何块；4 个长输出任务 32 块里，任务需要的块 yes 都 ≥ 0.93，0.50 下移出 15/22 个无关块。
   name: tool.admission
   mode: "active"
   primitive: noul
-  threshold: 0.30
+  threshold: 0.50
   frame:
     include:
       task: {max_chars: 1000}

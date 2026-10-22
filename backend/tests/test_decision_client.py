@@ -55,12 +55,12 @@ def test_default_config_covers_every_decision_point() -> None:
 
     assert summary == {
         "D1": ("D1.skill.match", "active", "choice", 0.80),
-        "D2": ("D2.skill.precondition", "active", "noul", 0.70),
+        "D2": ("D2.skill.precondition", "active", "noul", 0.40),
         "D3": ("D3.param.enum", "active", "choice", 0.75),
-        "D4": ("D4.result.verify", "active", "noul", 0.60),
+        "D4": ("D4.result.verify", "active", "noul", 0.65),
         "D5": ("D5.trace.worth_distill", "active", "noul", 0.60),
         "D6": ("D6.skill.dedup", "active", "choice", 0.70),
-        "D7": ("D7.tool.admission", "active", "noul", 0.30),
+        "D7": ("D7.tool.admission", "active", "noul", 0.50),
     }
     assert set(points["D2"].frame.include) == {"request", "parsed", "facts"}
     assert set(points["D5"].frame.include) == {"request", "tool_sequence"}

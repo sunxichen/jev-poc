@@ -8,6 +8,8 @@
       --env-change s1:rename_amount@6 --no-rewrite
   # 快通道组和基线组各跑 1 遍（--repeat 3 跑 3 遍），输出 report.md / report.json
   uv run habit-agent eval run --set evals/sets/s1-smoke.jsonl
+  # 两组同时跑（墙钟时间约减半）
+  uv run habit-agent eval run --set evals/sets/default.jsonl --parallel
   # 从已有的运行目录重新生成报告
   uv run habit-agent eval report --run ../runtime/evals/s1-smoke-20261021-120000
 """
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -33,7 +36,15 @@ from habit_agent.evals.generator import (
 )
 from habit_agent.evals.report import build_report, write_report
 from habit_agent.evals.rewrite import RequestRewriter
-from habit_agent.evals.runner import LANE_TITLES, LANES, CaseResult, EvalRun, EvalRunner, Lane
+from habit_agent.evals.runner import (
+    LANE_TITLES,
+    LANES,
+    CaseResult,
+    EvalRun,
+    EvalRunner,
+    Lane,
+    LaneBackends,
+)
 from habit_agent.llm import LLMError
 from habit_agent.llm.deepseek import DeepSeekClient
 from habit_agent.scenarios import ScenarioSet
@@ -90,6 +101,9 @@ def add_eval_parser(commands: Any) -> None:
         help="on 只跑快通道组，off 只跑基线组，both 两组都跑（默认）",
     )
     run.add_argument("--repeat", type=int, default=1, help="每组跑几遍（默认 1）")
+    run.add_argument(
+        "--parallel", action="store_true", help="同一遍的各组同时跑，每组各用一套客户端"
+    )
     run.add_argument("--out", type=Path, help="输出目录（默认 runtime/evals/<评测集>-<时间>）")
 
     report = sub.add_parser("report", help="从评测运行目录重新生成报告")
@@ -167,28 +181,46 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
     eval_set = EvalSet.load(args.set_path)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out: Path = args.out or settings.runtime_dir / "evals" / f"{args.set_path.stem}-{stamp}"
+    lanes = _FASTPATH_LANES[args.fastpath]
+    first_lane = lanes[0]
+    parallel = args.parallel and len(lanes) > 1
+    closers: list[Callable[[], None]] = []
+    backends: dict[Lane, LaneBackends] = {}
     try:
-        llm = DeepSeekClient.from_settings(settings)
-        jev = TypeSafeBackend.from_settings(settings)
+        # 并行时每组一套客户端（与 16 的后台评测相同），串行时各组共用一套
+        for lane in lanes if parallel else (first_lane,):
+            llm = DeepSeekClient.from_settings(settings)
+            closers.append(llm.close)
+            jev = TypeSafeBackend.from_settings(settings)
+            closers.append(jev.close)
+            backends[lane] = LaneBackends(
+                llm=llm,
+                decision_backend=jev,
+                fallback=LLMJudgeBackend(llm, settings.agent.models.judge),
+            )
     except (LLMError, DecisionError) as exc:
+        for closer in closers:
+            closer()
         print(f"错误：{exc}", file=sys.stderr)
         return 2
+    first = backends[first_lane]
     runner = EvalRunner(
-        llm=llm,
-        decision_backend=jev,
-        fallback_backend=LLMJudgeBackend(llm, settings.agent.models.judge),
+        llm=first.llm,
+        decision_backend=first.decision_backend,
+        fallback_backend=first.fallback,
         scenario_factories=REGISTERED,
         config=settings.agent,
         points=DecisionPoints.load(settings.decisions_file),
         on_case=_print_case,
         on_env_change=_print_env_change,
+        lane_backends=backends.__getitem__ if parallel else None,
     )
     print(f"评测集：{args.set_path}（{len(eval_set.cases)} 条）→ {out}")
     try:
-        run = runner.run(eval_set, out, lanes=_FASTPATH_LANES[args.fastpath], repeat=args.repeat)
+        run = runner.run(eval_set, out, lanes=lanes, repeat=args.repeat, parallel=parallel)
     finally:
-        llm.close()
-        jev.close()
+        for closer in closers:
+            closer()
     json_path, md_path = write_report(run, out)
     _print_summary(build_report(run))
     print(f"\n报告：{md_path}\n数据：{json_path}")

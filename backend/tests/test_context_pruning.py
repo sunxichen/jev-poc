@@ -138,7 +138,7 @@ def test_pruning_replaces_irrelevant_chunks_keeps_error_lines_and_folds_repeats(
     rows = d7_rows(harness)
     assert len(rows) == len(asked)
     assert {row.mode for row in rows} == {"active"}
-    assert {row.threshold for row in rows} == {0.30}
+    assert {row.threshold for row in rows} == {0.50}
     assert sum(not row.passed for row in rows) >= len(pointers)
     assert {row.request_id for row in rows} == {result.request_id}
     assert {row.trace_id for row in rows} == {result.trace.trace_id}
