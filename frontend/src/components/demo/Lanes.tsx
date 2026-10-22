@@ -83,6 +83,7 @@ function emptyRows(): StageRow[] {
       slow: [],
       clarifications: [],
       cost: null,
+      check: null,
       forge: null,
       error: null,
     },

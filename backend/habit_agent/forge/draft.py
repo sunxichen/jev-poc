@@ -111,10 +111,11 @@ def schema_errors(schema: Any) -> list[str]:
         if not isinstance(spec, dict):
             errors.append(f"参数 {key} 的定义必须是对象")
             continue
-        if spec.get("type") not in _JSON_TYPES:
+        param_type = spec.get("type")
+        if not isinstance(param_type, str) or param_type not in _JSON_TYPES:
             errors.append(f"参数 {key} 的 type 必须是 {'、'.join(_JSON_TYPES)} 之一")
         fill_by = spec.get("x-fill-by")
-        if fill_by not in FILL_BY_VALUES:
+        if not isinstance(fill_by, str) or fill_by not in FILL_BY_VALUES:
             errors.append(f"参数 {key} 的 x-fill-by 必须是 {'、'.join(FILL_BY_VALUES)} 之一")
         if fill_by == "jev_choice" and not _choice_values(spec):
             errors.append(

@@ -14,7 +14,9 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -34,6 +36,8 @@ from habit_agent.scenarios import CaseKind, ScenarioSet, Verdict, scenario_check
 from habit_agent.scenarios.registry import ScenarioFactory
 from habit_agent.settings import AgentConfig
 from habit_agent.trace import TraceStore
+
+logger = logging.getLogger(__name__)
 
 Lane = Literal["fast", "baseline"]
 LANES: tuple[Lane, ...] = ("fast", "baseline")
@@ -214,6 +218,16 @@ OnCase = Callable[[CaseResult], None]
 OnEnvChange = Callable[[Lane, int, EnvChangeStep], None]
 
 
+@dataclass(frozen=True)
+class LaneBackends:
+    """一组专用的外部边界：两组并行跑时各用一套，互不共享客户端和时钟。"""
+
+    llm: LLMClient
+    decision_backend: DecisionBackend
+    clock: Clock = default_clock
+    fallback: DecisionBackend | None = None
+
+
 class EvalRunner:
     def __init__(
         self,
@@ -229,7 +243,10 @@ class EvalRunner:
         on_case: OnCase | None = None,
         on_env_change: OnEnvChange | None = None,
         events: Callable[[Lane, int], EventBus] | None = None,
+        lane_backends: Callable[[Lane], LaneBackends] | None = None,
     ):
+        """`lane_backends`：按组给出各自的大模型、决策后端和时钟（并行运行时用）；不给时
+        各组共用 `llm` / `decision_backend` / `clock`。"""
         self._llm = llm
         self._backend = decision_backend
         self._fallback = fallback_backend
@@ -241,6 +258,15 @@ class EvalRunner:
         self._on_case = on_case
         self._on_env_change = on_env_change
         self._events = events
+        self._lane_backends = lane_backends
+
+    @property
+    def agent_model(self) -> str:
+        return self._config.models.agent.name
+
+    @property
+    def forge_model(self) -> str:
+        return self._config.models.forge.name
 
     def run(
         self,
@@ -249,7 +275,10 @@ class EvalRunner:
         *,
         lanes: Sequence[Lane] = LANES,
         repeat: int = 1,
+        parallel: bool = False,
     ) -> EvalRun:
+        """`parallel`：同一遍的各组在各自的线程里同时跑（`on_case` 会从多个线程回调）。
+        共用一套客户端时它们必须是线程安全的；更稳妥的做法是给 `lane_backends`。"""
         if repeat < 1:
             raise ValueError("--repeat 至少为 1")
         unknown = sorted({case.scenario for case in eval_set.cases} - set(self._factories))
@@ -262,16 +291,23 @@ class EvalRunner:
             eval_set=eval_set,
             lanes=tuple(lanes),
             repeat=repeat,
-            agent_model=self._config.models.agent.name,
-            forge_model=self._config.models.forge.name,
+            agent_model=self.agent_model,
+            forge_model=self.forge_model,
             runs=[],
         )
         (out_dir / "run.json").write_text(
             json.dumps(run.meta(), ensure_ascii=False, indent=2), encoding="utf-8"
         )
         for k in range(1, repeat + 1):
-            for lane in lanes:
-                run.runs.append(self._run_lane(eval_set, out_dir, lane, k))
+            if parallel and len(lanes) > 1:
+                with ThreadPoolExecutor(len(lanes), thread_name_prefix="eval-lane") as pool:
+                    futures = [
+                        pool.submit(self._run_lane, eval_set, out_dir, lane, k) for lane in lanes
+                    ]
+                    run.runs.extend(future.result() for future in futures)
+            else:
+                for lane in lanes:
+                    run.runs.append(self._run_lane(eval_set, out_dir, lane, k))
         return run
 
     def _run_lane(self, eval_set: EvalSet, out_dir: Path, lane: Lane, repeat: int) -> LaneRun:
@@ -284,28 +320,32 @@ class EvalRunner:
         config = self._config.model_copy(
             update={"fast_path_enabled": enabled, "forge_enabled": enabled}
         )
+        backends = (
+            self._lane_backends(lane)
+            if self._lane_backends is not None
+            else LaneBackends(self._llm, self._backend, self._clock, self._fallback)
+        )
+        clock = backends.clock
         today = date.fromisoformat(eval_set.header.today)
         agent = HabitAgent(
-            llm=self._llm,
+            llm=backends.llm,
             scenarios=scenarios,
             library=SkillLibrary(workdir / "skills"),
             traces=TraceStore(workdir / "traces"),
             events=self._events(lane, repeat) if self._events else EventBus(),
             decisions=DecisionClient(
-                self._backend,
+                backends.decision_backend,
                 points=self._points,
                 ledger=Ledger(workdir / "ledger.sqlite"),
-                fallback=self._fallback,
-                clock=self._clock,
+                fallback=backends.fallback,
+                clock=clock,
                 now=self._now,
             ),
             config=config,
-            clock=self._clock,
+            clock=clock,
             today=lambda: today,
             now=self._now,
-            executor=SkillExecutor(
-                timeout_seconds=config.script_timeout_seconds, clock=self._clock
-            ),
+            executor=SkillExecutor(timeout_seconds=config.script_timeout_seconds, clock=clock),
         )
         results: list[CaseResult] = []
         applied: list[str] = []
@@ -362,6 +402,21 @@ class EvalRunner:
                 reasons=[f"大模型调用失败：{exc}"],
                 cost=PerRequestCost.zero(),
                 error=str(exc),
+            )
+        except Exception as exc:
+            # 一条用例的意外错误（比如技能工坊的缺陷）不该拖垮整个评测运行
+            logger.exception("用例 %s 处理出错", case.id)
+            return CaseResult(
+                **base,
+                path="error",
+                fallback_reason=None,
+                fallback_detail=None,
+                skill=None,
+                skill_version=None,
+                verdict="fail" if case.checkable else None,
+                reasons=[f"处理出错：{type(exc).__name__}: {exc}"],
+                cost=PerRequestCost.zero(),
+                error=f"{type(exc).__name__}: {exc}",
             )
         return CaseResult(**base, **_from_request_result(result))
 

@@ -64,7 +64,7 @@ describe("冷启动：慢通道逐轮归约", () => {
     expect(conclusion(whileLearning)).toEqual({
       tone: "result",
       headline: "第一次遇到，从头想了一遍",
-      detail: "从头想了 6 轮，用了 34.6 秒、15,800 token。正在学习：写技能（第 1 次）……",
+      detail: "从头想了 6 轮，用了 34.6 秒、15,800 token。判卷：通过。正在学习：写技能（第 1 次）……",
     })
   })
 
@@ -80,7 +80,7 @@ describe("冷启动：慢通道逐轮归约", () => {
       learnMs: 180000,
     })
     expect(conclusion(state).detail).toBe(
-      "从头想了 6 轮，用了 34.6 秒、15,800 token。已学会新技能 monthly_dept_sales_table v1，下次同类请求凭经验直接办。",
+      "从头想了 6 轮，用了 34.6 秒、15,800 token。判卷：通过。已学会新技能 monthly_dept_sales_table v1，下次同类请求凭经验直接办。",
     )
   })
 
@@ -223,6 +223,7 @@ describe("回退：快通道放弃后慢通道接手同一条请求", () => {
       fallback_reason: "precondition_failed",
       cost: cost({ llm_calls: 1, llm_in: 3000, llm_out: 100, total_ms: 4700, jev_calls: 1, jev_input_tokens: 400, jev_ms: 480 }),
       skill_usage: null,
+      check: null,
     })
     .busy(null, "req_0003")
   const state = reduceEvents(script.events)

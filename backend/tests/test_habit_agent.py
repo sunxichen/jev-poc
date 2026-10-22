@@ -144,6 +144,7 @@ def test_events_report_each_llm_and_tool_step(harness_factory: HarnessFactory) -
     assert first_step.data["input_tokens"] == 1000
     metrics = next(e for e in harness.events if e.type == "metrics_updated")
     assert metrics.data["cost"]["llm_calls"] == S1_COLD_START_STEPS
+    assert metrics.data["check"] == {"verdict": "pass", "reasons": []}
 
 
 def test_wrong_export_is_judged_fail_with_reason(harness_factory: HarnessFactory) -> None:
@@ -156,6 +157,10 @@ def test_wrong_export_is_judged_fail_with_reason(harness_factory: HarnessFactory
     assert not result.check.passed
     assert any("数值" in reason for reason in result.check.reasons)
     assert result.trace.events[-1]["checker"] == "fail"
+    # 判卷结论随请求结束事件发出，界面能看到 pass / fail 和理由
+    [metrics] = [e for e in harness.events if e.type == "metrics_updated"]
+    assert metrics.data["check"] == {"verdict": "fail", "reasons": result.check.reasons}
+    assert "forge_started" not in harness.event_types()
 
 
 def test_tool_error_is_returned_to_the_model(harness_factory: HarnessFactory) -> None:

@@ -1,4 +1,5 @@
-"""演示环境的真实组装：DeepSeek + TypeSafe Jev + S1 / S3 场景，目录在 `runtime/demo/`。
+"""演示环境的真实组装：DeepSeek + TypeSafe Jev + S1 / S3 场景，目录在 `runtime/demo/`；
+后台评测的运行器组装，输出在 `runtime/evals/`（各自独立的技能库）。
 
 演示要求全部真实执行（DESIGN 14.3），所以决策后端不包录制回放层。
 
@@ -8,6 +9,8 @@
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 from habit_agent.agent import HabitAgent
 from habit_agent.decision import (
@@ -21,11 +24,14 @@ from habit_agent.decision import (
 )
 from habit_agent.decision.typesafe import TypeSafeBackend
 from habit_agent.demo_service import DemoRuntime, RuntimeUnavailable
+from habit_agent.eval_service import PreparedEval
+from habit_agent.evals.runner import LANES, EvalRunner, Lane, LaneBackends, OnCase
 from habit_agent.events import EventBus
 from habit_agent.library import SkillLibrary
 from habit_agent.llm import LLMError
 from habit_agent.llm.deepseek import DeepSeekClient
 from habit_agent.scenarios import ScenarioSet
+from habit_agent.scenarios.registry import REGISTERED
 from habit_agent.scenarios.s1_report import S1Scenario
 from habit_agent.scenarios.s3_tickets import S3Scenario
 from habit_agent.settings import Settings
@@ -33,6 +39,8 @@ from habit_agent.trace import TraceStore
 
 DEMO_DIR = "demo"
 ARCHIVE_DIR = "demo-archive"
+EVALS_DIR = "evals"
+"""后台评测的输出目录（与命令行 `habit-agent eval run` 的默认位置相同）。"""
 
 
 def build_demo_runtime(settings: Settings) -> DemoRuntime:
@@ -79,6 +87,43 @@ def build_demo_runtime(settings: Settings) -> DemoRuntime:
     return DemoRuntime(
         agent=agent, events=events, scenarios=scenarios, library=library, close=close
     )
+
+
+def build_eval_runner(settings: Settings, on_case: OnCase) -> PreparedEval:
+    """后台评测的真实组装：每组各一套 DeepSeek / Jev 客户端（两组在不同线程里同时跑），
+    场景、决策点和模型配置与命令行评测相同。"""
+    backends: dict[Lane, LaneBackends] = {}
+    closers: list[Callable[[], None]] = []
+
+    def close() -> None:
+        for closer in closers:
+            closer()
+
+    try:
+        for lane in LANES:
+            llm = DeepSeekClient.from_settings(settings)
+            closers.append(llm.close)
+            jev = TypeSafeBackend.from_settings(settings)
+            closers.append(jev.close)
+            backends[lane] = LaneBackends(
+                llm=llm,
+                decision_backend=jev,
+                fallback=LLMJudgeBackend(llm, settings.agent.models.judge),
+            )
+    except (LLMError, DecisionError) as exc:
+        close()
+        raise RuntimeUnavailable(str(exc)) from exc
+    first = backends[LANES[0]]
+    runner = EvalRunner(
+        llm=first.llm,
+        decision_backend=first.decision_backend,
+        scenario_factories=REGISTERED,
+        config=settings.agent,
+        points=DecisionPoints.load(settings.decisions_file),
+        on_case=on_case,
+        lane_backends=backends.__getitem__,
+    )
+    return PreparedEval(runner=runner, close=close)
 
 
 def reset_demo_workdir(settings: Settings, *, now: WallClock = utc_now) -> str | None:

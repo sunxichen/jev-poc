@@ -6,9 +6,11 @@
  * 忙碌状态、正在等待回答的反问和环境变化记录。怎样摆到屏幕上（阶段对齐、结论文案、节省比例）见 `demo-view.ts`。
  */
 
+import { evalReducer, initialEvalState, type EvalState } from "@/lib/eval-state"
 import {
   EVENT_TYPES,
   type BusyChangedData,
+  type CheckData,
   type ClarificationAskedData,
   type CostData,
   type DecisionMadeData,
@@ -138,6 +140,8 @@ export type RequestView = {
   slow: SlowRound[]
   clarifications: ClarificationView[]
   cost: CostData | null
+  /** 判卷结论：请求带了场景和真实参数时才有；判 pass 才会学习。 */
+  check: CheckData | null
   forge: ForgeView | null
   error: string | null
 }
@@ -173,6 +177,8 @@ export type DemoState = {
   evolution: EvolutionState
   /** 收到过几次 demo_reset；界面据此重新拉取剧本位置和开关。 */
   resets: number
+  /** 后台评测（回合 6）。与演示环境互不相干，重置演示时保留。 */
+  eval: EvalState
   lastSeq: number
   lastType: EventType | null
   streamError: string | null
@@ -186,6 +192,7 @@ export const initialDemoState: DemoState = {
   envChanges: [],
   evolution: initialEvolution,
   resets: 0,
+  eval: initialEvalState,
   lastSeq: 0,
   lastType: null,
   streamError: null,
@@ -278,6 +285,7 @@ function applyEvent(state: DemoState, event: HabitEvent): DemoState {
             slow: [],
             clarifications: [],
             cost: null,
+            check: null,
             forge: null,
             error: null,
           },
@@ -441,6 +449,7 @@ function applyEvent(state: DemoState, event: HabitEvent): DemoState {
         path: event.data.path,
         fallbackReason: event.data.fallback_reason,
         cost: event.data.cost,
+        check: event.data.check,
       }))
     case "forge_started":
       return updateRequest(state, event.data.request_id, (r) => ({
@@ -483,8 +492,12 @@ function applyEvent(state: DemoState, event: HabitEvent): DemoState {
     case "env_changed":
       return { ...state, envChanges: [...state.envChanges, toEnvChange(event.data, state.requests.length)] }
     case "demo_reset":
-      // 新的空技能库 + 初始数据：界面回到初始状态，连接保持不变
-      return { ...initialDemoState, connected: state.connected, resets: state.resets + 1 }
+      // 新的空技能库 + 初始数据：界面回到初始状态，连接保持不变；后台评测照常
+      return { ...initialDemoState, connected: state.connected, resets: state.resets + 1, eval: state.eval }
+    case "eval_started":
+    case "eval_progress":
+    case "eval_finished":
+      return { ...state, eval: evalReducer(state.eval, event) }
   }
 }
 

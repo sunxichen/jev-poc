@@ -250,7 +250,15 @@ class HabitAgent:
         usage = fast.usage.to_dict() if fast is not None and fast.usage is not None else None
         emit(
             "metrics_updated",
-            {"path": path, "fallback_reason": reason, "cost": cost.to_dict(), "skill_usage": usage},
+            {
+                "path": path,
+                "fallback_reason": reason,
+                "cost": cost.to_dict(),
+                "skill_usage": usage,
+                "check": {"verdict": check.verdict, "reasons": list(check.reasons)}
+                if check is not None
+                else None,
+            },
         )
         return RequestResult(
             request_id=request_id,

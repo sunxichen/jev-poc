@@ -50,7 +50,7 @@ export function slowRequest(script: EventScript, id: string, text: string, meter
     .emit("llm_step", { request_id: id, step: 1, model: "deepseek-flash", content: null, tool_calls: [{ name: "list_tables", args: {} }], input_tokens: 1000, output_tokens: 50, cached_tokens: 0, latency_ms: 1000 })
     .emit("tool_step", { request_id: id, step: 1, tool: "list_tables", args: {}, ok: true, error: null, output_preview: "", output_chars: 0, latency_ms: 10 })
     .emit("llm_step", { request_id: id, step: 2, model: "deepseek-flash", content: "答案", tool_calls: [], input_tokens: 1000, output_tokens: 50, cached_tokens: 0, latency_ms: 1000 })
-    .emit("metrics_updated", { request_id: id, path: "slow", fallback_reason: null, cost: cost(metered), skill_usage: null })
+    .emit("metrics_updated", { request_id: id, path: "slow", fallback_reason: null, cost: cost(metered), skill_usage: null, check: null })
   return script
 }
 
@@ -136,6 +136,7 @@ export function repairRound(script: EventScript, id: string, { upgraded = true }
       fallback_reason: "exec_error",
       cost: cost({ llm_calls: 6, llm_in: 8000, llm_out: 400, total_ms: 10500, jev_calls: 1, jev_input_tokens: 400, jev_ms: 480 }),
       skill_usage: null,
+      check: null,
     })
     .emit("forge_started", { request_id: id, operation: "repair", trace_id: trace, skill: SKILL })
     .busy("forge", id)
@@ -253,6 +254,7 @@ export function hit(script: EventScript, id: string, version = 1) {
       fallback_reason: null,
       cost: cost({ llm_calls: 1, llm_in: 900, llm_out: 150, total_ms: 3100, jev_calls: 3, jev_input_tokens: 190, jev_ms: 980 }),
       skill_usage: null,
+      check: null,
     })
     .busy(null, id)
   return script
@@ -271,6 +273,7 @@ export function trap(script: EventScript, id: string) {
       fallback_reason: "precondition_failed",
       cost: cost({ llm_calls: 5, llm_in: 9000, llm_out: 300, total_ms: 8600, jev_calls: 1, jev_input_tokens: 400, jev_ms: 480 }),
       skill_usage: null,
+      check: null,
     })
     .busy(null, id)
   return script

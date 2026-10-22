@@ -45,7 +45,7 @@ export function MeterPanel({
       <div>
         <SectionTitle>平均每条 token</SectionTitle>
         <div className="mt-3 flex h-[7.5rem] items-center justify-center rounded-md bg-ivory text-small text-silver">
-          累计曲线与回本点稍后接入
+          累计曲线与回本点见「回合 6 · 后台评测」
         </div>
       </div>
     </section>

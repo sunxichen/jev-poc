@@ -1,3 +1,5 @@
+import type { EvalSnapshot } from "@/lib/eval-state"
+
 export type SubmitResult = { ok: true } | { ok: false; message: string }
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; message: string }
 
@@ -85,4 +87,47 @@ export function fetchSwitches(): Promise<ApiResult<Switches>> {
 
 export function updateSwitches(switches: Switches): Promise<ApiResult<Switches>> {
   return call("PUT", "/api/switches", switches)
+}
+
+// ---------------------------------------------------------------- 后台评测（回合 6）
+
+export type EvalSetInfo = {
+  name: string
+  total: number
+  kinds: Record<string, number>
+  mix: Record<string, number>
+  env_changes: number
+  default: boolean
+}
+
+/** 一次运行的列表项（`GET /api/evals/runs`）。 */
+export type EvalRunInfo = {
+  run_id: string
+  eval_set: string
+  total: number
+  lanes: string[]
+  status: EvalSnapshot["status"]
+  done: Record<string, number>
+}
+
+export function fetchEvalSets(): Promise<ApiResult<EvalSetInfo[]>> {
+  return call("GET", "/api/evals/sets")
+}
+
+export function fetchEvalRuns(): Promise<ApiResult<EvalRunInfo[]>> {
+  return call("GET", "/api/evals/runs")
+}
+
+/** 读回一次运行的完整记录（进度记录与实时推送的 eval_progress 相同）。 */
+export function fetchEvalRun(runId: string): Promise<ApiResult<EvalSnapshot>> {
+  return call("GET", `/api/evals/runs/${encodeURIComponent(runId)}`)
+}
+
+/** 启动后台评测；已经有一次在跑（409）时返回后端的说明。进度经事件流推送。 */
+export async function startEval(set: string | null, limit: number | null): Promise<SubmitResult> {
+  return done(await call("POST", "/api/evals", { set, limit }))
+}
+
+export function evalReportUrl(runId: string): string {
+  return `/api/evals/runs/${encodeURIComponent(runId)}/report.md`
 }

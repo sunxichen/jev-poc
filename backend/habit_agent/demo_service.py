@@ -13,6 +13,8 @@
   执行场景的环境变化操作；只有执行成功才前进。重置时归档旧环境（新的空技能库 + 初始
   mock 数据），剧本回到第一步，事件历史清空并发出 `demo_reset`。
 - 新连接先收到全部历史再接着收实时事件，页面刷新后界面状态可以从事件重新归约出来。
+- 后台评测（`eval_service`）通过 `publish` 把进度事件发到同一条事件流；它不占用忙碌状态，
+  重置演示环境时也不清掉评测事件。
 - 运行时（大模型、Jev、技能库……）在第一次需要时才创建，缺密钥时只有提交失败，
   事件流照常可用。
 """
@@ -42,6 +44,7 @@ logger = logging.getLogger(__name__)
 
 HISTORY_LIMIT = 20_000
 DEFAULT_CLARIFICATION_TIMEOUT_SECONDS = 600.0
+EVAL_EVENT_TYPES = frozenset({"eval_started", "eval_progress", "eval_finished"})
 ANSWER_GRACE_SECONDS = 2.0
 """`clarification_asked` 发出后，工作线程要过一瞬间才开始等回答；回答来得太快时最多等这么久。"""
 
@@ -225,6 +228,11 @@ class DemoService:
             elif request_id is not None and request_id == self._awaiting:
                 self._awaiting = None
 
+    def publish(self, type_: EventType, data: dict[str, Any]) -> None:
+        """从演示请求之外发一条事件到事件流（后台评测用），不影响忙碌状态。线程安全。"""
+        with self._lock:
+            self._append(type_, data)
+
     def _busy_data(self) -> dict[str, Any]:
         return {
             "busy": self._activity is not None,
@@ -394,7 +402,10 @@ class DemoService:
                 runtime.close()
             archived = self._reset_environment()
             with self._lock:
+                # 后台评测和演示环境互不相干，重置后新连接仍要能看到评测进度
+                kept = [e for e in self._history if e["type"] in EVAL_EVENT_TYPES]
                 self._history.clear()
+                self._history.extend(kept)
                 self._cursor = 0
                 self._fast_path = True
                 self._awaiting = None

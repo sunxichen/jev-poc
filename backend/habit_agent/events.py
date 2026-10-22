@@ -34,6 +34,9 @@ EventType = Literal[
     "busy_changed",
     "env_changed",
     "demo_reset",
+    "eval_started",
+    "eval_progress",
+    "eval_finished",
 ]
 
 

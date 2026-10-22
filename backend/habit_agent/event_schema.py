@@ -21,6 +21,7 @@ from pydantic.json_schema import models_json_schema
 from habit_agent.agent import RequestPath
 from habit_agent.decision.points import DecisionMode
 from habit_agent.decision.types import Primitive
+from habit_agent.evals.runner import CasePath, Lane
 from habit_agent.events import EventType
 from habit_agent.executor.runner import ExecErrorKind
 from habit_agent.fast_path.fast_path import FallbackReason
@@ -29,6 +30,7 @@ from habit_agent.forge.forge import ForgeOperation, ForgeOutcome, ForgeStage
 from habit_agent.library.evolution import UpgradeOperation
 from habit_agent.library.skill import SkillStatus
 from habit_agent.library.store import UseOutcome
+from habit_agent.scenarios.base import CaseKind, Verdict
 from habit_agent.settings import REPO_ROOT
 
 GENERATED_TS_PATH = REPO_ROOT / "frontend" / "src" / "lib" / "events.generated.ts"
@@ -36,6 +38,7 @@ GENERATED_TS_PATH = REPO_ROOT / "frontend" / "src" / "lib" / "events.generated.t
 BusyActivity = Literal["request", "forge"]
 ClarificationSource = Literal["fast_path", "slow_path"]
 DiscardReason = Literal["exec_error", "verify_failed"]
+EvalEndStatus = Literal["finished", "failed"]
 
 
 class _Model(BaseModel):
@@ -145,13 +148,22 @@ class ToolStepData(_RequestScoped):
     latency_ms: int
 
 
+class CheckData(_Model):
+    """检查器的判卷结论（`CheckResult`）。"""
+
+    verdict: Verdict
+    reasons: list[str]
+
+
 class MetricsUpdatedData(_RequestScoped):
-    """请求结束：路径、回退原因和单次成本。技能工坊在它之后才开始。"""
+    """请求结束：路径、回退原因、单次成本和判卷结论。技能工坊在它之后才开始。
+    `check`：请求带了场景和真实参数时检查器的结论，判 pass 才会交给技能工坊；不判卷时为空。"""
 
     path: RequestPath
     fallback_reason: FallbackReason | None
     cost: CostData
     skill_usage: SkillUsageData | None
+    check: CheckData | None
 
 
 class ForgeStartedData(_RequestScoped):
@@ -368,6 +380,178 @@ class DemoResetData(_Model):
     archived_to: str | None
 
 
+# ---------------------------------------------------------------- 后台评测（回合 6）
+
+
+class EvalEnvChangeData(_Model):
+    """评测集里的一次环境变化：在第 `before` 条用例之前执行（两组同一位置）。"""
+
+    before: int
+    scenario: str
+    change_id: str
+    title: str
+
+
+class EvalStartedData(_Model):
+    """后台评测开始：快通道组和基线组各自从空技能库开始，同时处理同一份评测集。
+    `limit`：只取评测集前几条时的条数。"""
+
+    run_id: str
+    eval_set: str
+    total: int
+    lanes: list[Lane]
+    kinds: dict[str, int]
+    env_changes: list[EvalEnvChangeData]
+    limit: int | None
+
+
+class EvalCaseCostData(_Model):
+    """一条用例的单次成本（DESIGN 16，不含技能工坊）：大模型 token = 输入 + 输出，缓存命中
+    部分单列；Jev 按输入 token 单列；`usd` 按单价表估算。"""
+
+    llm_tokens: int
+    llm_cached_tokens: int
+    jev_input_tokens: int
+    ms: int
+    usd: float
+
+
+class EvalForgeData(_Model):
+    """技能工坊在这条用例之后做的工作，成本计入总账，不计入单次成本。"""
+
+    operation: ForgeOperation
+    outcome: ForgeOutcome
+    skill: str | None
+    version: int | None
+    llm_tokens: int
+    jev_input_tokens: int
+    ms: int
+    usd: float
+
+
+class EvalTotalsData(_Model):
+    """一组的累计总账（DESIGN 16：慢通道 + 快通道 + 技能工坊 + 决策后端）。`usd` / `llm_tokens` /
+    `ms` 与 report.json 逐条明细的 `cumulative` 同口径（含学习），回本点按它们比较；
+    `learning_*` 是其中技能工坊的部分；`jev_input_tokens` 是请求内与学习的 Jev 输入 token 之和。"""
+
+    usd: float
+    llm_tokens: int
+    ms: int
+    jev_input_tokens: int
+    learning_usd: float
+    learning_llm_tokens: int
+    learning_ms: int
+
+
+class EvalLaneSummaryData(_Model):
+    """一组到目前为止的汇总指标，口径同 report.json 的 summary（定义见报告的 definitions）。
+    分母为 0 时比率为空。`mean_*` 是单次成本的平均值。"""
+
+    cases: int
+    checked: int
+    passed: int
+    success_rate: float | None
+    same_kind: int
+    same_kind_hits: int
+    hit_rate: float | None
+    hit_rate_after_cold_start: float | None
+    fast_hits: int
+    mismatches: int
+    mismatch_rate: float | None
+    fallbacks: int
+    fallback_rate: float | None
+    traps: int
+    traps_rejected: int
+    trap_rejection_rate: float | None
+    mean_llm_tokens: float | None
+    mean_ms: float | None
+    mean_usd: float | None
+    forge_runs: int
+
+
+class EvalProgressData(_Model):
+    """后台评测的一条用例处理完（每组每条推一次）。`done` / `total`：这一组已完成的条数 /
+    总条数；`index` 是用例在评测集里的序号（两组按它配对）；`verdict` 为空表示不判卷
+    （陷阱、前置不满足）；`cumulative` 是到这一条为止这一组的累计总账。"""
+
+    run_id: str
+    lane: Lane
+    done: int
+    total: int
+    index: int
+    case_id: str
+    scenario: str
+    kind: CaseKind
+    request: str
+    path: CasePath
+    fallback_reason: FallbackReason | None
+    verdict: Verdict | None
+    reasons: list[str]
+    skill: str | None
+    skill_version: int | None
+    error: str | None
+    env_changes_before: list[str]
+    cost: EvalCaseCostData
+    forge: EvalForgeData | None
+    cumulative: EvalTotalsData
+    summary: EvalLaneSummaryData
+
+
+class EvalTargetData(_Model):
+    """DESIGN 2.3 的一项验收目标与实际值。`met` 为空表示无法判定（分母为 0 等）。"""
+
+    metric: str
+    title: str
+    target: str
+    actual: float | None
+    baseline: float | None
+    met: bool | None
+
+
+class EvalAxesData(_Model):
+    """按三个口径分别给出的回本点（用例序号，未回本为空）。"""
+
+    usd: int | None
+    llm_tokens: int | None
+    ms: int | None
+
+
+class EvalStaysBelowData(_Model):
+    """回本之后是否一直低于基线（未回本为空）。"""
+
+    usd: bool | None
+    llm_tokens: bool | None
+    ms: bool | None
+
+
+class EvalLaneReportData(_Model):
+    lane: Lane
+    summary: EvalLaneSummaryData
+    total: EvalTotalsData
+
+
+class EvalSummaryData(_Model):
+    """评测报告摘要（report.json 第 1 遍）：两组的汇总与总账、回本点、命中比值和目标对照。
+    只跑了一组时 `break_even` / `stays_below` 为空。"""
+
+    lanes: list[EvalLaneReportData]
+    break_even: EvalAxesData | None
+    stays_below: EvalStaysBelowData | None
+    hit_latency_ratio: float | None
+    hit_token_ratio: float | None
+    hit_token_ratio_with_jev: float | None
+    targets: list[EvalTargetData]
+
+
+class EvalFinishedData(_Model):
+    """后台评测结束。`failed` 时 `error` 是原因，`summary` 按已完成的用例计算（可能为空）。"""
+
+    run_id: str
+    status: EvalEndStatus
+    error: str | None
+    summary: EvalSummaryData | None
+
+
 EVENT_SCHEMAS: dict[EventType, type[_Model]] = {
     "request_received": RequestReceivedData,
     "llm_step": LlmStepData,
@@ -392,6 +576,9 @@ EVENT_SCHEMAS: dict[EventType, type[_Model]] = {
     "busy_changed": BusyChangedData,
     "env_changed": EnvChangedData,
     "demo_reset": DemoResetData,
+    "eval_started": EvalStartedData,
+    "eval_progress": EvalProgressData,
+    "eval_finished": EvalFinishedData,
 }
 
 

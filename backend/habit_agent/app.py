@@ -1,5 +1,5 @@
-"""FastAPI 演示服务：自由请求、剧本下一步、反问回答、环境操作、开关、重置，以及 SSE
-事件流（含心跳）。忙碌时拒绝新请求。"""
+"""FastAPI 演示服务：自由请求、剧本下一步、反问回答、环境操作、开关、重置、后台评测，
+以及 SSE 事件流（含心跳）。忙碌时拒绝新请求；后台评测不占用忙碌状态。"""
 
 from __future__ import annotations
 
@@ -9,11 +9,16 @@ from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from habit_agent.agent import Request
-from habit_agent.demo_runtime import build_demo_runtime, reset_demo_workdir
+from habit_agent.demo_runtime import (
+    EVALS_DIR,
+    build_demo_runtime,
+    build_eval_runner,
+    reset_demo_workdir,
+)
 from habit_agent.demo_script import load_demo_script
 from habit_agent.demo_service import (
     BUSY_MESSAGES,
@@ -24,6 +29,14 @@ from habit_agent.demo_service import (
     ScriptFinished,
     UnknownEnvChange,
 )
+from habit_agent.eval_service import (
+    BackgroundEval,
+    EvalNotFinished,
+    EvalRunning,
+    UnknownEvalRun,
+    UnknownEvalSet,
+)
+from habit_agent.evals.cli import EVAL_SETS_DIR
 from habit_agent.settings import Settings
 from habit_agent.skill_catalog import (
     UnknownSkill,
@@ -87,6 +100,13 @@ class SwitchesBody(BaseModel):
     fast_path: bool
 
 
+class StartEvalBody(BaseModel):
+    set: str | None = None
+    """评测集名称（`backend/evals/sets/<名称>.jsonl`）；为空时用默认评测集。"""
+    limit: int | None = Field(default=None, ge=1)
+    """只跑前几条（小评测）；为空时跑全部。"""
+
+
 NO_CLARIFICATION = {"error": "no_clarification", "message": "现在没有等待回答的反问"}
 SCRIPT_DONE = {"error": "script_done", "message": "剧本已经走完了，可以重置后从头开始"}
 
@@ -120,9 +140,30 @@ def _guarded(action: Callable[[], Any]) -> Any:
         return JSONResponse(
             status_code=404, content={"error": "unknown_version", "message": exc.args[0]}
         )
+    except EvalRunning as running:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "error": "eval_running",
+                "message": "已经有一次后台评测在跑，等它结束再启动",
+                "run": running.run,
+            },
+        )
+    except EvalNotFinished:
+        return JSONResponse(
+            status_code=409,
+            content={"error": "eval_not_finished", "message": "评测还在运行，结束后才有报告"},
+        )
+    except (UnknownEvalSet, UnknownEvalRun) as exc:
+        return JSONResponse(status_code=404, content={"error": "unknown", "message": exc.args[0]})
 
 
-def create_app(settings: Settings | None = None, service: DemoService | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    service: DemoService | None = None,
+    evals: BackgroundEval | None = None,
+) -> FastAPI:
+    """`evals` 必须把事件发到 `service` 的事件流上（`publish=service.publish`）。"""
     settings = settings or Settings()
     resolved = settings
     service = service or DemoService(
@@ -132,6 +173,13 @@ def create_app(settings: Settings | None = None, service: DemoService | None = N
         clarification_timeout=settings.clarification_timeout_seconds,
     )
     demo = service
+    evals = evals or BackgroundEval(
+        lambda on_case: build_eval_runner(resolved, on_case),
+        sets_dir=EVAL_SETS_DIR,
+        runs_dir=settings.runtime_dir / EVALS_DIR,
+        publish=demo.publish,
+    )
+    background = evals
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -141,6 +189,7 @@ def create_app(settings: Settings | None = None, service: DemoService | None = N
     app = FastAPI(title="HabitAgent", version="0.0.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.service = service
+    app.state.evals = evals
 
     app.add_middleware(
         CORSMiddleware,
@@ -241,6 +290,47 @@ def create_app(settings: Settings | None = None, service: DemoService | None = N
     def diff(name: str, from_version: int | None = None, to_version: int | None = None) -> Any:
         """两个版本快照之间的 unified diff；默认比较上一个版本和当前版本。"""
         return _guarded(lambda: skill_diff(demo.library(), name, from_version, to_version))
+
+    # ---------------------------------------------------------------- 后台评测（回合 6）
+
+    @app.get("/api/evals/sets")
+    def eval_sets() -> list[dict[str, Any]]:
+        return background.sets()
+
+    @app.post("/api/evals", status_code=202, response_model=None)
+    def start_eval(body: StartEvalBody | None = None) -> Any:
+        """在后台启动一次评测运行（快通道组 + 基线组同时跑），进度经事件流推送。
+        已经有一次在跑时返回 409，并带上进行中那次运行的状态。"""
+        body = body or StartEvalBody()
+        return _guarded(lambda: background.start(body.set, body.limit))
+
+    @app.get("/api/evals/current")
+    def current_eval() -> dict[str, Any]:
+        """本进程最近一次后台评测的状态；还没启动过时 `status` 为 idle。"""
+        return background.current() or {"status": "idle"}
+
+    @app.get("/api/evals/runs")
+    def eval_runs() -> list[dict[str, Any]]:
+        """已有的评测运行（包括命令行跑出来的），新的在前。"""
+        return background.runs()
+
+    @app.get("/api/evals/runs/{run_id}", response_model=None)
+    def eval_run(run_id: str) -> Any:
+        """一次运行的完整记录：进度记录与实时推送的 eval_progress 相同，可以直接展示。"""
+        return _guarded(lambda: background.snapshot(run_id))
+
+    @app.get("/api/evals/runs/{run_id}/report", response_model=None)
+    def eval_report(run_id: str) -> Any:
+        return _guarded(lambda: background.report(run_id))
+
+    @app.get("/api/evals/runs/{run_id}/report.md", response_model=None)
+    def eval_report_markdown(run_id: str) -> Any:
+        def run() -> PlainTextResponse:
+            return PlainTextResponse(
+                background.report_markdown(run_id), media_type="text/markdown; charset=utf-8"
+            )
+
+        return _guarded(run)
 
     # ---------------------------------------------------------------- 事件流
 

@@ -26,6 +26,9 @@ export const EVENT_TYPES = [
   "busy_changed",
   "env_changed",
   "demo_reset",
+  "eval_started",
+  "eval_progress",
+  "eval_finished",
 ] as const
 
 export type EventType = (typeof EVENT_TYPES)[number]
@@ -36,6 +39,12 @@ export interface BusyChangedData {
   activity: "request" | "forge" | null
   request_id: string | null
   error: string | null
+}
+
+/** 检查器的判卷结论（`CheckResult`）。 */
+export interface CheckData {
+  verdict: "pass" | "fail"
+  reasons: string[]
 }
 
 /** 反问拿到了回答。`superfluous`：回答的内容请求原文里已经有（多余反问）。 */
@@ -130,6 +139,155 @@ export interface EnvChangedData {
   changed: boolean
 }
 
+/** 按三个口径分别给出的回本点（用例序号，未回本为空）。 */
+export interface EvalAxesData {
+  usd: number | null
+  llm_tokens: number | null
+  ms: number | null
+}
+
+/** 一条用例的单次成本（DESIGN 16，不含技能工坊）：大模型 token = 输入 + 输出，缓存命中 部分单列；Jev 按输入 token 单列；`usd` 按单价表估算。 */
+export interface EvalCaseCostData {
+  llm_tokens: number
+  llm_cached_tokens: number
+  jev_input_tokens: number
+  ms: number
+  usd: number
+}
+
+/** 评测集里的一次环境变化：在第 `before` 条用例之前执行（两组同一位置）。 */
+export interface EvalEnvChangeData {
+  before: number
+  scenario: string
+  change_id: string
+  title: string
+}
+
+/** 后台评测结束。`failed` 时 `error` 是原因，`summary` 按已完成的用例计算（可能为空）。 */
+export interface EvalFinishedData {
+  run_id: string
+  status: "finished" | "failed"
+  error: string | null
+  summary: EvalSummaryData | null
+}
+
+/** 技能工坊在这条用例之后做的工作，成本计入总账，不计入单次成本。 */
+export interface EvalForgeData {
+  operation: "distill" | "repair" | "merge"
+  outcome: "admitted" | "upgraded" | "rejected" | "not_worth" | "discarded"
+  skill: string | null
+  version: number | null
+  llm_tokens: number
+  jev_input_tokens: number
+  ms: number
+  usd: number
+}
+
+export interface EvalLaneReportData {
+  lane: "fast" | "baseline"
+  summary: EvalLaneSummaryData
+  total: EvalTotalsData
+}
+
+/** 一组到目前为止的汇总指标，口径同 report.json 的 summary（定义见报告的 definitions）。 分母为 0 时比率为空。`mean_*` 是单次成本的平均值。 */
+export interface EvalLaneSummaryData {
+  cases: number
+  checked: number
+  passed: number
+  success_rate: number | null
+  same_kind: number
+  same_kind_hits: number
+  hit_rate: number | null
+  hit_rate_after_cold_start: number | null
+  fast_hits: number
+  mismatches: number
+  mismatch_rate: number | null
+  fallbacks: number
+  fallback_rate: number | null
+  traps: number
+  traps_rejected: number
+  trap_rejection_rate: number | null
+  mean_llm_tokens: number | null
+  mean_ms: number | null
+  mean_usd: number | null
+  forge_runs: number
+}
+
+/** 后台评测的一条用例处理完（每组每条推一次）。`done` / `total`：这一组已完成的条数 / 总条数；`index` 是用例在评测集里的序号（两组按它配对）；`verdict` 为空表示不判卷 （陷阱、前置不满足）；`cumulative` 是到这一条为止这一组的累计总账。 */
+export interface EvalProgressData {
+  run_id: string
+  lane: "fast" | "baseline"
+  done: number
+  total: number
+  index: number
+  case_id: string
+  scenario: string
+  kind: "normal" | "trap" | "missing_param" | "precondition_unmet"
+  request: string
+  path: "slow" | "fast_hit" | "fast_fallback" | "error"
+  fallback_reason: "no_match" | "low_confidence" | "precondition_failed" | "param_missing" | "param_invalid" | "exec_error" | "verify_failed" | null
+  verdict: "pass" | "fail" | null
+  reasons: string[]
+  skill: string | null
+  skill_version: number | null
+  error: string | null
+  env_changes_before: string[]
+  cost: EvalCaseCostData
+  forge: EvalForgeData | null
+  cumulative: EvalTotalsData
+  summary: EvalLaneSummaryData
+}
+
+/** 后台评测开始：快通道组和基线组各自从空技能库开始，同时处理同一份评测集。 `limit`：只取评测集前几条时的条数。 */
+export interface EvalStartedData {
+  run_id: string
+  eval_set: string
+  total: number
+  lanes: ("fast" | "baseline")[]
+  kinds: Record<string, number>
+  env_changes: EvalEnvChangeData[]
+  limit: number | null
+}
+
+/** 回本之后是否一直低于基线（未回本为空）。 */
+export interface EvalStaysBelowData {
+  usd: boolean | null
+  llm_tokens: boolean | null
+  ms: boolean | null
+}
+
+/** 评测报告摘要（report.json 第 1 遍）：两组的汇总与总账、回本点、命中比值和目标对照。 只跑了一组时 `break_even` / `stays_below` 为空。 */
+export interface EvalSummaryData {
+  lanes: EvalLaneReportData[]
+  break_even: EvalAxesData | null
+  stays_below: EvalStaysBelowData | null
+  hit_latency_ratio: number | null
+  hit_token_ratio: number | null
+  hit_token_ratio_with_jev: number | null
+  targets: EvalTargetData[]
+}
+
+/** DESIGN 2.3 的一项验收目标与实际值。`met` 为空表示无法判定（分母为 0 等）。 */
+export interface EvalTargetData {
+  metric: string
+  title: string
+  target: string
+  actual: number | null
+  baseline: number | null
+  met: boolean | null
+}
+
+/** 一组的累计总账（DESIGN 16：慢通道 + 快通道 + 技能工坊 + 决策后端）。`usd` / `llm_tokens` / `ms` 与 report.json 逐条明细的 `cumulative` 同口径（含学习），回本点按它们比较； `learning_*` 是其中技能工坊的部分；`jev_input_tokens` 是请求内与学习的 Jev 输入 token 之和。 */
+export interface EvalTotalsData {
+  usd: number
+  llm_tokens: number
+  ms: number
+  jev_input_tokens: number
+  learning_usd: number
+  learning_llm_tokens: number
+  learning_ms: number
+}
+
 export interface FallbackData {
   request_id: string
   reason: "no_match" | "low_confidence" | "precondition_failed" | "param_missing" | "param_invalid" | "exec_error" | "verify_failed"
@@ -196,13 +354,14 @@ export interface LlmStepData {
   latency_ms: number
 }
 
-/** 请求结束：路径、回退原因和单次成本。技能工坊在它之后才开始。 */
+/** 请求结束：路径、回退原因、单次成本和判卷结论。技能工坊在它之后才开始。 `check`：请求带了场景和真实参数时检查器的结论，判 pass 才会交给技能工坊；不判卷时为空。 */
 export interface MetricsUpdatedData {
   request_id: string
   path: "slow" | "fast_hit" | "fast_fallback"
   fallback_reason: "no_match" | "low_confidence" | "precondition_failed" | "param_missing" | "param_invalid" | "exec_error" | "verify_failed" | null
   cost: CostData
   skill_usage: SkillUsageData | null
+  check: CheckData | null
 }
 
 export interface ParamFilledData {
@@ -362,6 +521,9 @@ export type EventDataMap = {
   busy_changed: BusyChangedData
   env_changed: EnvChangedData
   demo_reset: DemoResetData
+  eval_started: EvalStartedData
+  eval_progress: EvalProgressData
+  eval_finished: EvalFinishedData
 }
 
 export type HabitEvent = {

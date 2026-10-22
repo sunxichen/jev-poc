@@ -1,0 +1,304 @@
+import { describe, expect, it } from "vitest"
+
+import { reduceEvents } from "@/lib/demo-state"
+import type { EvalLaneSummaryData, EvalProgressData, EvalSummaryData } from "@/lib/events.generated"
+import { evalFromSnapshot, type EvalLane } from "@/lib/eval-state"
+import { breakEven, breakEvenText, caseRows, curve, statusLine, summaryRows } from "@/lib/eval-view"
+import { EventScript } from "@/test/fixtures"
+
+const RUN = "s1-smoke-n4-20261021-093000"
+
+function laneSummary(partial: Partial<EvalLaneSummaryData> = {}): EvalLaneSummaryData {
+  return {
+    cases: 1,
+    checked: 1,
+    passed: 1,
+    success_rate: 1,
+    same_kind: 0,
+    same_kind_hits: 0,
+    hit_rate: null,
+    hit_rate_after_cold_start: null,
+    fast_hits: 0,
+    mismatches: 0,
+    mismatch_rate: null,
+    fallbacks: 0,
+    fallback_rate: null,
+    traps: 0,
+    traps_rejected: 0,
+    trap_rejection_rate: null,
+    mean_llm_tokens: 10000,
+    mean_ms: 30000,
+    mean_usd: 0.01,
+    forge_runs: 0,
+    ...partial,
+  }
+}
+
+/** 一组做完第 `index` 条；`usd` 等是到这一条为止的累计值。 */
+function progress(
+  lane: EvalLane,
+  index: number,
+  cumulative: { usd: number; llm_tokens?: number; ms?: number; learning_usd?: number },
+  extra: Partial<EvalProgressData> = {},
+): EvalProgressData {
+  return {
+    run_id: RUN,
+    lane,
+    done: index,
+    total: 4,
+    index,
+    case_id: `c${index}`,
+    scenario: "s1",
+    kind: "normal",
+    request: `请求 ${index}`,
+    path: lane === "fast" && index > 1 ? "fast_hit" : "slow",
+    fallback_reason: null,
+    verdict: "pass",
+    reasons: [],
+    skill: null,
+    skill_version: null,
+    error: null,
+    env_changes_before: [],
+    cost: { llm_tokens: 1000, llm_cached_tokens: 0, jev_input_tokens: 0, ms: 1000, usd: 0.01 },
+    forge: null,
+    cumulative: {
+      usd: cumulative.usd,
+      llm_tokens: cumulative.llm_tokens ?? Math.round(cumulative.usd * 1_000_000),
+      ms: cumulative.ms ?? Math.round(cumulative.usd * 1_000_000),
+      jev_input_tokens: 0,
+      learning_usd: cumulative.learning_usd ?? 0,
+      learning_llm_tokens: 0,
+      learning_ms: 0,
+    },
+    summary: laneSummary({ cases: index, checked: index, passed: index }),
+    ...extra,
+  }
+}
+
+function started(script: EventScript, runId = RUN, total = 4) {
+  return script.emit("eval_started", {
+    run_id: runId,
+    eval_set: "s1-smoke",
+    total,
+    lanes: ["fast", "baseline"],
+    kinds: { normal: total },
+    env_changes: [],
+    limit: total,
+  })
+}
+
+// 快通道组第 1 条学习花了很多，之后命中便宜；基线组每条 0.03
+const FAST = [0.05, 0.07, 0.08, 0.09]
+const BASE = [0.03, 0.06, 0.09, 0.12]
+
+function fullRun() {
+  const script = started(new EventScript())
+  FAST.forEach((usd, i) => {
+    script.emit("eval_progress", progress("fast", i + 1, { usd }))
+    script.emit("eval_progress", progress("baseline", i + 1, { usd: BASE[i] }))
+  })
+  return script
+}
+
+describe("后台评测：进度事件 → 累计曲线", () => {
+  it("eval_started 后状态为运行中，两组曲线为空", () => {
+    const state = reduceEvents(started(new EventScript()).events).eval
+    expect(state.status).toBe("running")
+    expect(state.run?.run_id).toBe(RUN)
+    expect(curve(state, "usd")).toEqual([])
+    expect(statusLine(state)).toBe("运行中 · 快通道组 0/4 · 基线组 0/4")
+  })
+
+  it("每条进度按用例序号落到曲线上，两组按序号配对", () => {
+    const state = reduceEvents(fullRun().events).eval
+    expect(curve(state, "usd")).toEqual([
+      { index: 1, fast: 0.05, baseline: 0.03 },
+      { index: 2, fast: 0.07, baseline: 0.06 },
+      { index: 3, fast: 0.08, baseline: 0.09 },
+      { index: 4, fast: 0.09, baseline: 0.12 },
+    ])
+    expect(curve(state, "llm_tokens")[0]).toEqual({ index: 1, fast: 50000, baseline: 30000 })
+  })
+
+  it("一组跑在前面时另一组的点留空", () => {
+    const script = started(new EventScript())
+      .emit("eval_progress", progress("fast", 1, { usd: 0.05 }))
+      .emit("eval_progress", progress("fast", 2, { usd: 0.06 }))
+      .emit("eval_progress", progress("baseline", 1, { usd: 0.03 }))
+    const state = reduceEvents(script.events).eval
+    expect(curve(state, "usd")).toEqual([
+      { index: 1, fast: 0.05, baseline: 0.03 },
+      { index: 2, fast: 0.06, baseline: null },
+    ])
+    expect(statusLine(state)).toBe("运行中 · 快通道组 2/4 · 基线组 1/4")
+  })
+
+  it("别的运行的进度和重复的进度不改变曲线", () => {
+    const script = started(new EventScript())
+      .emit("eval_progress", progress("fast", 1, { usd: 0.05 }))
+      .emit("eval_progress", progress("fast", 1, { usd: 0.05 }))
+      .emit("eval_progress", { ...progress("baseline", 1, { usd: 0.03 }), run_id: "other" })
+      .emit("eval_finished", { run_id: "other", status: "failed", error: "x", summary: null })
+    const state = reduceEvents(script.events).eval
+    expect(state.status).toBe("running")
+    expect(state.progress.fast).toHaveLength(1)
+    expect(state.progress.baseline).toHaveLength(0)
+  })
+
+  it("新的 eval_started 换成新的运行；演示重置不清掉评测", () => {
+    const script = fullRun().emit("demo_reset", { archived_to: null })
+    expect(reduceEvents(script.events).eval.progress.fast).toHaveLength(4)
+    started(script, "second", 2)
+    const state = reduceEvents(script.events).eval
+    expect(state.run?.run_id).toBe("second")
+    expect(state.progress.fast).toHaveLength(0)
+  })
+})
+
+describe("后台评测：回本点", () => {
+  it("快通道组累计成本首次低于基线组的那一条是回本点", () => {
+    const state = reduceEvents(fullRun().events).eval
+    const point = breakEven(state, "usd")
+    expect(point).toEqual({ index: 3, staysBelow: true, paired: 4, total: 4, final: false })
+    expect(breakEvenText(point)).toMatchObject({ reached: true, headline: "第 3 条回本" })
+  })
+
+  it("只比较两组都完成的序号：基线组还没做到时不提前判回本", () => {
+    const script = started(new EventScript())
+      .emit("eval_progress", progress("fast", 1, { usd: 0.05 }))
+      .emit("eval_progress", progress("baseline", 1, { usd: 0.03 }))
+      .emit("eval_progress", progress("fast", 2, { usd: 0.051 }))
+    const point = breakEven(reduceEvents(script.events).eval, "usd")
+    expect(point.index).toBeNull()
+    expect(point.paired).toBe(1)
+    expect(breakEvenText(point)).toEqual({
+      reached: false,
+      headline: "尚未回本",
+      detail: "已对比 1 / 4 条，快通道组的累计成本仍高于基线组。",
+    })
+  })
+
+  it("一条都没配对时提示等两组完成第 1 条", () => {
+    const state = reduceEvents(started(new EventScript()).events).eval
+    expect(breakEvenText(breakEven(state, "usd")).detail).toBe("两组都完成第 1 条后开始对比。")
+  })
+
+  it("跑完仍没回本：如实说学习成本还没追回", () => {
+    const script = started(new EventScript(), RUN, 2)
+      .emit("eval_progress", progress("fast", 1, { usd: 0.05, learning_usd: 0.04 }))
+      .emit("eval_progress", progress("baseline", 1, { usd: 0.01 }))
+      .emit("eval_progress", progress("fast", 2, { usd: 0.051 }))
+      .emit("eval_progress", progress("baseline", 2, { usd: 0.02 }))
+      .emit("eval_finished", { run_id: RUN, status: "finished", error: null, summary: null })
+    const state = reduceEvents(script.events).eval
+    const point = breakEven(state, "usd")
+    expect(point).toEqual({ index: null, staysBelow: null, paired: 2, total: 2, final: true })
+    expect(breakEvenText(point).detail).toBe(
+      "2 条内快通道组的累计成本一直高于基线组：学习花掉的成本还没有被命中省下来的追回。",
+    )
+  })
+
+  it("回本后又回到基线之上时如实说明", () => {
+    const script = started(new EventScript(), RUN, 3)
+    ;[
+      [0.03, 0.03],
+      [0.05, 0.06],
+      [0.1, 0.09],
+    ].forEach(([fast, base], i) => {
+      script.emit("eval_progress", progress("fast", i + 1, { usd: fast }))
+      script.emit("eval_progress", progress("baseline", i + 1, { usd: base }))
+    })
+    const point = breakEven(reduceEvents(script.events).eval, "usd")
+    expect(point.index).toBe(2)
+    expect(point.staysBelow).toBe(false)
+    expect(breakEvenText(point).detail).toBe("这一条首次低于基线组，之后又回到了基线组之上。")
+  })
+
+  it("按口径分别判定：金额回本不代表耗时回本", () => {
+    const script = started(new EventScript(), RUN, 1)
+      .emit("eval_progress", progress("fast", 1, { usd: 0.01, ms: 90000 }))
+      .emit("eval_progress", progress("baseline", 1, { usd: 0.02, ms: 30000 }))
+    const state = reduceEvents(script.events).eval
+    expect(breakEven(state, "usd").index).toBe(1)
+    expect(breakEven(state, "ms").index).toBeNull()
+  })
+})
+
+const SUMMARY: EvalSummaryData = {
+  lanes: [
+    {
+      lane: "fast",
+      summary: laneSummary({ cases: 4, checked: 4, passed: 4, same_kind: 3, same_kind_hits: 2, hit_rate: 2 / 3, fast_hits: 2, mismatch_rate: 0 }),
+      total: { usd: 0.09, llm_tokens: 90000, ms: 90000, jev_input_tokens: 500, learning_usd: 0.04, learning_llm_tokens: 40000, learning_ms: 60000 },
+    },
+    {
+      lane: "baseline",
+      summary: laneSummary({ cases: 4, checked: 4, passed: 3, success_rate: 0.75 }),
+      total: { usd: 0.12, llm_tokens: 120000, ms: 120000, jev_input_tokens: 0, learning_usd: 0, learning_llm_tokens: 0, learning_ms: 0 },
+    },
+  ],
+  break_even: { usd: 3, llm_tokens: 3, ms: 3 },
+  stays_below: { usd: true, llm_tokens: true, ms: true },
+  hit_latency_ratio: 0.1,
+  hit_token_ratio: 0.12,
+  hit_token_ratio_with_jev: 0.13,
+  targets: [
+    { metric: "hit_rate", title: "同类请求快通道命中率", target: "≥ 60%", actual: 2 / 3, baseline: null, met: true },
+    { metric: "mismatch_rate", title: "误匹配率", target: "≤ 2%", actual: 0, baseline: null, met: true },
+    { metric: "trap_rejection_rate", title: "陷阱拒绝率", target: "≥ 90%", actual: null, baseline: null, met: null },
+  ],
+}
+
+describe("后台评测：汇总表与读回的运行", () => {
+  it("结束后汇总表取报告摘要，对照 DESIGN 2.3 的目标", () => {
+    const script = fullRun().emit("eval_finished", { run_id: RUN, status: "finished", error: null, summary: SUMMARY })
+    const state = reduceEvents(script.events).eval
+    expect(statusLine(state)).toBe("已完成 · s1-smoke · 4 条")
+    const rows = Object.fromEntries(summaryRows(state).map((r) => [r.key, r]))
+    expect(rows.hit_rate).toMatchObject({ target: "≥ 60%", fast: "66.7%（2/3）", verdict: "达标" })
+    expect(rows.mismatch_rate).toMatchObject({ fast: "0.0%（0/2）", verdict: "达标" })
+    expect(rows.trap_rejection_rate.verdict).toBe("—")
+    expect(rows.success_rate).toMatchObject({ fast: "100.0%（4/4）", baseline: "75.0%（3/4）" })
+    expect(rows.hit_token_ratio.fast).toBe("12.0%")
+    expect(rows.total_usd).toMatchObject({ fast: "$0.0900（$0.0400）", baseline: "$0.1200（$0.0000）" })
+  })
+
+  it("运行中汇总取最新一条进度，目标一栏显示运行中", () => {
+    const state = reduceEvents(fullRun().events).eval
+    const rows = Object.fromEntries(summaryRows(state).map((r) => [r.key, r]))
+    expect(rows.success_rate).toMatchObject({ fast: "100.0%（4/4）", verdict: "运行中" })
+    expect(rows.hit_token_ratio.fast).toBe("结束后计算")
+  })
+
+  it("读回的运行与实时归约得到同样的曲线、回本点和逐条结果", () => {
+    const script = fullRun().emit("eval_finished", { run_id: RUN, status: "finished", error: null, summary: SUMMARY })
+    const live = reduceEvents(script.events).eval
+    const progressItems = script.events.flatMap((e) => (e.type === "eval_progress" ? [e.data] : []))
+    const loaded = evalFromSnapshot({
+      started: live.run!,
+      progress: [...progressItems].reverse(),
+      status: "finished",
+      error: null,
+      summary: SUMMARY,
+    })
+    expect(loaded).toEqual(live)
+    expect(breakEven(loaded, "usd").final).toBe(true)
+    expect(caseRows(loaded).map((r) => [r.index, r.fast?.path, r.baseline?.path])).toEqual([
+      [1, "从头想一遍", "从头想一遍"],
+      [2, "凭经验直接办", "从头想一遍"],
+      [3, "凭经验直接办", "从头想一遍"],
+      [4, "凭经验直接办", "从头想一遍"],
+    ])
+  })
+
+  it("中途失败时状态与错误如实显示", () => {
+    const script = started(new EventScript())
+      .emit("eval_progress", progress("fast", 1, { usd: 0.05 }))
+      .emit("eval_finished", { run_id: RUN, status: "failed", error: "RuntimeError: boom", summary: null })
+    const state = reduceEvents(script.events).eval
+    expect(state.status).toBe("failed")
+    expect(state.error).toBe("RuntimeError: boom")
+    expect(statusLine(state)).toBe("中途失败 · 快通道组 1/4 · 基线组 0/4")
+    expect(breakEven(state, "usd").final).toBe(true)
+  })
+})

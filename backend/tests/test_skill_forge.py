@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from habit_agent.agent import Request
+from habit_agent.forge.draft import parse_draft
 from habit_agent.settings import AgentConfig
 from tests.conftest import HarnessFactory
 from tests.support.fake_decisions import noul
@@ -307,3 +308,38 @@ def test_name_collision_gets_a_suffix(harness_factory: HarnessFactory) -> None:
     assert result.forge.skill.name == f"{S1_SKILL_NAME}_2"
     assert harness.library.skill_names() == [S1_SKILL_NAME, f"{S1_SKILL_NAME}_2"]
     assert commit_count(harness.library.root) == 2
+
+
+# ---------------------------------------------------------------- 草稿校验的健壮性
+
+
+def test_malformed_schema_in_a_draft_is_an_error_not_a_crash() -> None:
+    """模型把 JSON Schema 的 type / x-fill-by 写成列表（合法 JSON）：判为草稿错误，不能抛异常。"""
+    content = json.dumps(
+        {
+            "name": "monthly_dept_sales_table",
+            "description": "Monthly metric for one department",
+            "when_to_use": "Monthly metric for one department",
+            "not_for": "Comparisons across departments",
+            "preconditions": ["Is the sales table present?"],
+            "params_schema": {
+                "type": "object",
+                "properties": {
+                    "dept": {
+                        "type": ["string", "null"],
+                        "x-fill-by": ["jev_choice"],
+                        "enum": ["华东"],
+                    },
+                },
+                "required": ["dept"],
+            },
+            "script": "print('hi')",
+            "case_params": {"dept": "华东"},
+        }
+    )
+
+    draft, errors = parse_draft(content)
+
+    assert draft is None
+    assert any("type" in error for error in errors)
+    assert any("x-fill-by" in error for error in errors)

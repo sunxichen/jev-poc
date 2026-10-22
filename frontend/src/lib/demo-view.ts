@@ -337,7 +337,7 @@ export function conclusion(state: DemoState): Conclusion {
   }
 
   const reference = slowReference(state, request)
-  const asked = clarificationSentence(request)
+  const asked = clarificationSentence(request) + checkSentence(request)
   const learning = asked + forgeSentence(request)
   if (request.path === "fast_hit") {
     const saved = savings(request, reference)
@@ -376,6 +376,15 @@ export function conclusion(state: DemoState): Conclusion {
     }
   }
   return { tone: "result", headline: "第一次遇到，从头想了一遍", detail: `${effort}${learning}` }
+}
+
+/** 判卷结论：没判卷时为空；没通过时说明理由（这次不会学习）。 */
+export function checkSentence(request: RequestView): string {
+  const check = request.check
+  if (!check) return ""
+  if (check.verdict === "pass") return "判卷：通过。"
+  const reason = check.reasons[0] ? `：${check.reasons[0]}` : ""
+  return `判卷：没通过${reason}${request.path === "fast_hit" ? "。" : "，这次不学习。"}`
 }
 
 /** 命中时按暂存清单真正执行了几项操作。 */

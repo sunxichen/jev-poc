@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from habit_agent.agent import HabitAgent
 from habit_agent.cli import main
 from habit_agent.decision import DecisionPoints
 from habit_agent.evals import (
@@ -540,3 +541,32 @@ def test_cli_generates_a_set_runs_both_lanes_and_writes_the_report(
     (out / "report.md").unlink()
     assert main(["eval", "report", "--run", str(out)]) == 0
     assert (out / "report.md").read_text(encoding="utf-8").startswith("# 评测报告：tiny")
+
+
+def test_an_unexpected_error_in_one_case_does_not_stop_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """一条用例抛出意外异常时记为 path=error，评测继续跑完（16：一条用例不该拖垮整个运行）。"""
+    clock = FakeClock()
+    llm = ScriptedLLM([*s1_cold_start_script(A), forge_reply(s1_skill(A))], clock=clock)
+    decisions = ScriptedDecisions([{"D5": noul(0.9)}], clock=clock)
+    original = HabitAgent.handle
+    calls = 0
+
+    def flaky(self: HabitAgent, request: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("boom")
+        return original(self, request, **kwargs)
+
+    monkeypatch.setattr(HabitAgent, "handle", flaky)
+    small = eval_set(CASES[:2], env_changes=())
+
+    result = runner(llm, decisions, clock).run(small, tmp_path / "out", lanes=("fast",))
+
+    results = result.runs[0].results
+    assert [r.path for r in results] == ["slow", "error"]
+    assert results[1].error == "RuntimeError: boom"
+    assert results[1].verdict == "fail"
+    assert llm.remaining == 0 and decisions.remaining == 0

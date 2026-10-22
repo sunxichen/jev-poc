@@ -28,6 +28,7 @@ from habit_agent.evals.runner import (
     EvalRunner,
     ForgeRecord,
     Lane,
+    LaneBackends,
     LaneRun,
 )
 
@@ -51,6 +52,7 @@ __all__ = [
     "ForgeRecord",
     "GeneratorConfig",
     "Lane",
+    "LaneBackends",
     "LaneRun",
     "ModelPrice",
     "Pricing",

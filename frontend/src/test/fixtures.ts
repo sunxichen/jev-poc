@@ -81,6 +81,7 @@ export function coldStart(script: EventScript, id = "req_0001", skill = "monthly
       fallback_reason: null,
       cost: cost({ llm_calls: 6, llm_in: 15200, llm_out: 600, llm_ms: 34300, tool_calls: 5, tool_ms: 300, total_ms: 34650 }),
       skill_usage: null,
+      check: { verdict: "pass", reasons: [] },
     })
     .emit("forge_started", { request_id: id, operation: "distill", trace_id: "trace_0001" })
     .busy("forge")
@@ -212,6 +213,7 @@ export function clarifiedHit(script: EventScript, id: string, skill = "monthly_d
       fallback_reason: null,
       cost: cost({ llm_calls: 1, llm_in: 900, llm_out: 150, total_ms: 3400, jev_calls: 4, jev_input_tokens: 240, jev_ms: 1280, clarifications: 1 }),
       skill_usage: null,
+      check: null,
     })
     .busy(null, id)
   return { script, asking }
@@ -236,6 +238,7 @@ export function slowClarified(script: EventScript, id: string) {
       fallback_reason: null,
       cost: cost({ llm_calls: 3, llm_in: 6000, llm_out: 200, total_ms: 9040, tool_calls: 2, tool_ms: 40, clarifications: 1 }),
       skill_usage: null,
+      check: null,
     })
     .busy(null, id)
   return script
@@ -270,6 +273,7 @@ export function ticketDispatch(script: EventScript, id: string, d4: number, skil
         fallback_reason: null,
         cost: cost({ llm_calls: 0, total_ms: 2000, tool_calls: 5, jev_calls: 6, jev_input_tokens: 300, jev_ms: 900 }),
         skill_usage: null,
+        check: null,
       })
       .busy(null, id)
   } else {
@@ -317,6 +321,7 @@ export function fastHit(script: EventScript, id = "req_0002", skill = "monthly_d
       fallback_reason: null,
       cost: cost({ llm_calls: 1, llm_in: 900, llm_out: 150, llm_ms: 600, tool_calls: 2, tool_ms: 50, total_ms: 3100, jev_calls: 3, jev_input_tokens: 190, jev_ms: 980 }),
       skill_usage: null,
+      check: null,
     })
     .busy(null, id)
   return script

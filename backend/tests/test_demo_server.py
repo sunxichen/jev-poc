@@ -93,6 +93,7 @@ def test_cold_start_streams_request_steps_result_metrics_then_learning(
     assert set(order[2:metrics]) == {"llm_step", "tool_step"}
     assert order[2] == "llm_step"
     assert envelopes[metrics]["data"]["path"] == "slow"
+    assert envelopes[metrics]["data"]["check"] == {"verdict": "pass", "reasons": []}
     # 结果（计量）之后才是技能工坊；工坊开始时忙碌原因切换为"学习中"
     assert order[metrics + 1 : metrics + 3] == ["forge_started", "busy_changed"]
     assert envelopes[metrics + 2]["data"]["activity"] == "forge"
