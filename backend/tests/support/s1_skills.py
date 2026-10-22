@@ -168,6 +168,47 @@ def sales_table_skill(case_params: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+ORDER_COUNT_TABLE_SKILL_NAME = "monthly_dept_order_count_table"
+
+ORDER_COUNT_TABLE_SCRIPT = """def run(params, sdk):
+    dept, month = params["dept"], params["month"]
+    sql = (
+        "SELECT COUNT(*) AS value FROM orders "
+        "WHERE dept = '" + dept + "' AND substr(order_date, 1, 7) = '" + month + "' "
+        "AND status = '已完成'"
+    )
+    value = sdk.call("query_sql", sql=sql)["rows"][0][0]
+    sdk.call(
+        "write_excel",
+        filename=dept + "_" + month + "_订单数",
+        columns=["部门", "月份", "订单数"],
+        rows=[[dept, month, value]],
+    )
+    return {"value": value, "summary": "Counted orders of " + dept + " in " + month}
+"""
+"""偏窄的技能脚本：只支持"订单数 + 表格"（10 的真实评测里冷启动归纳出的就是这种）。"""
+
+
+def order_count_table_skill(case_params: dict[str, Any]) -> dict[str, Any]:
+    """偏窄的技能：参数只有部门和月份，指标（订单数）和交付格式（表格）写死。"""
+    properties = S1_PARAMS_SCHEMA["properties"]
+    return s1_skill(
+        case_params,
+        name=ORDER_COUNT_TABLE_SKILL_NAME,
+        when_to_use=(
+            "The user asks for the number of completed orders of one department in one "
+            "month, delivered as a table."
+        ),
+        not_for="Comparisons across departments, rankings, trends, forecasts, other metrics.",
+        params_schema={
+            "type": "object",
+            "required": ["dept", "month"],
+            "properties": {"dept": properties["dept"], "month": properties["month"]},
+        },
+        script=ORDER_COUNT_TABLE_SCRIPT,
+    )
+
+
 def upgrade_reply(
     skill: dict[str, Any],
     *,

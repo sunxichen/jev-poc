@@ -13,8 +13,9 @@ from typing import Any
 
 from habit_agent.agent import Request
 from habit_agent.decision import DecisionError, DecisionPoints, Question
+from habit_agent.forge.gate import skill_summary
 from tests.conftest import HarnessFactory
-from tests.support.fake_decisions import ScriptedDecisions, choice, noul
+from tests.support.fake_decisions import ScriptedDecisions, choice, choice_probs, noul
 from tests.support.fake_llm import Step
 from tests.support.fast_path_steps import no_match
 from tests.support.harness import FIXED_NOW
@@ -112,9 +113,13 @@ def test_d5_and_d6_see_only_their_frame(harness_factory: HarnessFactory) -> None
     harness.agent.handle(SECOND_REQUEST)
 
     _, _, d5_call, d6_call = harness.decisions.calls
+    # D5 只看请求和步骤形状；D6 另外看到每个启用技能的摘要（用途、参数与取值范围、工具）
     expected_state = {"request": SECOND_REQUEST.text, "tool_sequence": TOOL_SEQUENCE}
     assert d5_call.state == expected_state
-    assert d6_call.state == expected_state
+    assert d6_call.state == {
+        **expected_state,
+        "skills": [skill_summary(harness.library.get(S1_SKILL_NAME))],
+    }
     [d6] = d6_call.questions
     assert d6.primitive == "choice"
     assert list(d6.options or {}) == ["new", f"merge:{S1_SKILL_NAME}", "discard"]
@@ -138,7 +143,7 @@ def test_ledger_entry_has_every_design_field(harness_factory: HarnessFactory) ->
     assert (d5.mode, d5.backend, d5.model_version) == ("active", "fake", "fake-jev")
     assert (d5.degraded, d5.replayed) == (False, False)
     assert len(d5.state_hash) == 64
-    assert d5.state_hash == d6.state_hash  # 两者的帧相同，状态也相同
+    assert d5.state_hash != d6.state_hash  # D6 的帧比 D5 多了 skills（已有技能的摘要）
     assert SECOND_REQUEST.text in d5.state_preview and "write_excel" in d5.state_preview
     assert d5.primitive == "noul" and d5.options is None
     assert d5.question.startswith("Does this task belong to a type")
@@ -191,7 +196,10 @@ def test_unsure_d6_creates_a_new_skill_marked_for_review(harness_factory: Harnes
     harness = learned(
         harness_factory,
         s1_cold_start_script(SECOND) + [forge_reply(s1_skill(SECOND))],
-        [{"D5": noul(0.9)}, {"D6": choice("discard", 0.55)}],
+        [
+            {"D5": noul(0.9)},
+            {"D6": choice_probs({"discard": 0.55, "new": 0.4, f"merge:{S1_SKILL_NAME}": 0.05})},
+        ],
     )
 
     result = harness.agent.handle(SECOND_REQUEST)
@@ -212,6 +220,31 @@ def test_unsure_d6_creates_a_new_skill_marked_for_review(harness_factory: Harnes
     assert [e.data["needs_review"] for e in admitted] == [False, True]
     d6 = harness.ledger.entries(decision_id="D6.skill.dedup")[0]
     assert d6.passed is False
+
+
+def test_d6_sure_it_is_not_a_new_skill_takes_its_best_other_option(
+    harness_factory: HarnessFactory,
+) -> None:
+    # 真实 Jev 对已被覆盖的请求常在"合并"和"丢弃"之间分票（如 discard 0.64 / merge 0.36 /
+    # new 0.00）：哪项都不过阈值，但它很确定这不是新的一类任务，此时不该默认新建一个重复技能。
+    harness = learned(
+        harness_factory,
+        s1_cold_start_script(SECOND),
+        [
+            {"D5": noul(0.9)},
+            {"D6": choice_probs({"discard": 0.64, f"merge:{S1_SKILL_NAME}": 0.36, "new": 0.0})},
+        ],
+    )
+
+    result = harness.agent.handle(SECOND_REQUEST)
+
+    assert result.forge is not None
+    assert result.forge.outcome == "discarded"
+    assert result.forge.review_reason is None
+    assert harness.library.skill_names() == [S1_SKILL_NAME]
+    assert harness.llm.remaining == 0 and harness.decisions.remaining == 0
+    d6 = harness.ledger.entries(decision_id="D6.skill.dedup")[0]
+    assert (d6.picked, d6.passed) == ("discard", False)
 
 
 def test_confident_new_skill_is_not_marked_for_review(harness_factory: HarnessFactory) -> None:

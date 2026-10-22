@@ -12,6 +12,7 @@ from typing import Any
 
 from habit_agent.agent import Request
 from habit_agent.clarification import ASK_USER_TOOL, PrefilledResponder, SimulatedUser
+from habit_agent.fast_path import NOT_STATED
 from habit_agent.settings import AgentConfig
 from tests.conftest import HarnessFactory
 from tests.support.fake_decisions import DecisionStep, ScriptedDecisions, choice, noul
@@ -92,8 +93,11 @@ def test_missing_department_asks_once_and_still_hits_the_fast_path(
     assert "dept" in question["question"] and "华东" in question["question"]
     [answered] = events(harness, "clarification_answered")
     assert answered["answer"] == "华东" and answered["superfluous"] is False
-    # 回答拼接到原请求后，D3 和参数填充模型看到的是补充后的文本
+    # 回答拼接到原请求后，D3、参数填充模型和 D4 看到的是补充后的文本
     assert "补充说明：华东" in harness.decisions.calls[3].state["request"]
+    [d4] = harness.decisions.calls[4].questions
+    assert d4.id == "D4"
+    assert "补充说明：华东" in harness.decisions.calls[4].state["request"]
     before, after = filler_prompts(harness)
     assert before.split("## 待填参数")[0].endswith(f"{MISSING_DEPT_REQUEST.text}\n\n")
     assert MISSING_DEPT_REQUEST.text in after and "补充说明：华东" in after
@@ -103,6 +107,33 @@ def test_missing_department_asks_once_and_still_hits_the_fast_path(
     assert metrics["cost"]["superfluous_clarifications"] == 0
     assert result.fast is not None and result.fast.hit
     assert {param.name: param.value for param in result.fast.params} == TRUTH
+
+
+def test_a_department_the_request_does_not_state_is_asked_for_instead_of_guessed(
+    harness_factory: HarnessFactory,
+) -> None:
+    # 真实 Jev 对缺部门的请求在只有部门取值的选项里会以 0.85–0.91 猜"华东"；有了"没有说明"
+    # 的选项，它以 1.00 选这一项，必填参数于是算缺失、走反问，也不交给参数填充模型去猜。
+    harness = learned(
+        harness_factory,
+        [],
+        [match(SKILL), enums(TRUTH, not_stated=("dept",)), enums(TRUTH), verified()],
+    )
+
+    result = harness.agent.handle(MISSING_DEPT_REQUEST, clarify=SimulatedUser(TRUTH))
+
+    assert result.path == "fast_hit"
+    assert result.check is not None
+    assert result.check.passed, result.check.reasons
+    assert harness.llm.remaining == 0 and harness.decisions.remaining == 0
+    d3 = {question.id: question for question in harness.decisions.calls[2].questions}
+    assert d3["D3.dept"].options is not None and NOT_STATED in d3["D3.dept"].options
+    [question] = events(harness, "clarification_asked")
+    assert question["params"] == ["dept"]
+    assert "补充说明：华东" in harness.decisions.calls[3].state["request"]
+    assert result.fast is not None
+    assert {param.name: param.value for param in result.fast.params} == TRUTH
+    assert {param.name: param.source for param in result.fast.params}["dept"] == "jev_choice"
 
 
 def test_configured_fallback_returns_param_missing_without_asking(

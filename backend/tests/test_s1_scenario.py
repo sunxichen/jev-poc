@@ -182,6 +182,18 @@ TODAY = date(2026, 10, 21)
 SEPTEMBER_COVERED = (
     "Data exists for the requested month 2026-09 (the database covers 2026-01 to 2026-09)."
 )
+METRIC_FACT = (
+    "The metric_definitions table defines 3 metrics. "
+    "销售额: 某部门某月状态为“已完成”的订单 amount 之和，单位元，保留两位小数；"
+    "月份按 order_date 的年月计。 订单数: 某部门某月状态为“已完成”的订单笔数；"
+    "月份按 order_date 的年月计。 客单价: 销售额 ÷ 订单数，单位元，保留两位小数。"
+)
+"""全部指标的口径：与请求无关，供技能工坊把指标做成参数并列全取值。"""
+DEPARTMENTS_FACT = (
+    "The departments table lists 5 departments (orders.dept uses the short name): "
+    "华东 (华东区), 华南 (华南区), 华北 (华北区), 华中 (华中区), 西南 (西南区)."
+)
+"""全部部门：与请求无关，供技能工坊把部门做成枚举参数并列全取值。"""
 
 
 @pytest.mark.parametrize(
@@ -192,6 +204,8 @@ SEPTEMBER_COVERED = (
             [
                 SEPTEMBER_COVERED,
                 "The request mentions exactly one department: 华东.",
+                METRIC_FACT,
+                DEPARTMENTS_FACT,
             ],
         ),
         (
@@ -200,6 +214,8 @@ SEPTEMBER_COVERED = (
                 "No data exists for the requested month 2026-11: it is later than the latest "
                 "month with data (2026-09).",
                 "The request mentions exactly one department: 华南.",
+                METRIC_FACT,
+                DEPARTMENTS_FACT,
             ],
         ),
         (
@@ -208,6 +224,8 @@ SEPTEMBER_COVERED = (
                 "No data exists for the requested month 2026-10: it is later than the latest "
                 "month with data (2026-09).",
                 "The request mentions exactly one department: 西南.",
+                METRIC_FACT,
+                DEPARTMENTS_FACT,
             ],
         ),
         (
@@ -216,6 +234,8 @@ SEPTEMBER_COVERED = (
                 "No data exists for the requested month 2025-12: it is earlier than the earliest "
                 "month with data (2026-01).",
                 "The request mentions 2 departments: 华东, 华南.",
+                METRIC_FACT,
+                DEPARTMENTS_FACT,
             ],
         ),
         (
@@ -223,6 +243,8 @@ SEPTEMBER_COVERED = (
             [
                 SEPTEMBER_COVERED,
                 "The request mentions exactly one department: 华北.",
+                METRIC_FACT,
+                DEPARTMENTS_FACT,
             ],
         ),
         (
@@ -230,6 +252,8 @@ SEPTEMBER_COVERED = (
             [
                 "The request does not name a specific month.",
                 "The request does not mention any department.",
+                METRIC_FACT,
+                DEPARTMENTS_FACT,
             ],
         ),
     ],
@@ -247,4 +271,6 @@ def test_fact_provider_reads_coverage_from_the_data(tiny_s1: S1Scenario) -> None
         "month with data (2026-08).",
         "Data exists for the requested month 2026-08 (the database covers 2026-08 to 2026-09).",
         "The request mentions exactly one department: 华东.",
+        METRIC_FACT,
+        DEPARTMENTS_FACT,
     ]

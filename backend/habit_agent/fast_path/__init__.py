@@ -2,9 +2,10 @@
 
 from habit_agent.fast_path.fast_path import FallbackReason, FastPath, FastPathReport
 from habit_agent.fast_path.params import FilledParam, FillSource, ParamFill
-from habit_agent.fast_path.questions import NO_MATCH
+from habit_agent.fast_path.questions import NO_MATCH, NOT_STATED
 
 __all__ = [
+    "NOT_STATED",
     "NO_MATCH",
     "FallbackReason",
     "FastPath",

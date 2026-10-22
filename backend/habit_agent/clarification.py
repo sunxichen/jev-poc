@@ -178,5 +178,5 @@ def clarification_question(missing: Sequence[str], properties: Mapping[str, Any]
 
 
 def append_clarification(request_text: str, answer: str) -> str:
-    """把反问的回答拼接到原请求后，只用来重新填参数（DESIGN 7.2）。"""
+    """把反问的回答拼接到原请求后，用来重新填参数和做结果确认（DESIGN 7.2）；技能不重选。"""
     return f"{request_text}{CLARIFICATION_SEPARATOR}{answer}"

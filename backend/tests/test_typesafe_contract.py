@@ -42,15 +42,15 @@ def test_system_one_round_trip_matches_recorded_contract() -> None:
     assert exchange["request"]["model"] == JEV_MODEL == "jev-1.14.0"
 
     assert reply.model == "jev-1.14.0"
-    assert reply.input_tokens == 574
+    assert reply.input_tokens == 878
     assert set(reply.answers) == {"D5", "D6", "effort"}
     d5, d6, effort = reply.answers["D5"], reply.answers["D6"], reply.answers["effort"]
-    assert (d5.probs, d5.picked, d5.score) == ({"yes": 0.87}, "yes", None)
-    assert d6.probs == {"new": 0.12, "merge:monthly_dept_metric_report": 0.65, "discard": 0.23}
+    assert (d5.probs, d5.picked, d5.score) == ({"yes": 0.88}, "yes", None)
+    assert d6.probs == {"new": 0.04, "merge:monthly_dept_metric_report": 0.86, "discard": 0.1}
     assert d6.picked == "merge:monthly_dept_metric_report"
-    assert d6.raw["confidence"] == 0.48
-    assert effort.score == 1.21
-    assert effort.probs == {"0": 0.0, "1": 0.79, "2": 0.21}
+    assert d6.raw["confidence"] == 0.79
+    assert effort.score == 1.19
+    assert effort.probs == {"0": 0, "1": 0.81, "2": 0.19}
     assert reply.raw == exchange["response"]
 
 

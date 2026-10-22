@@ -273,8 +273,30 @@ class S1Scenario:
         )
 
     def facts(self, request_text: str, today: date) -> list[str]:
-        """S1 的事实提供器：请求提到的月份有没有数据、提到了哪些部门。"""
-        return [*self._month_facts(request_text, today), self._department_fact(request_text)]
+        """S1 的事实提供器：请求提到的月份有没有数据、提到了哪些部门，以及有哪些指标口径和部门。
+
+        指标口径和部门清单与请求无关，但技能工坊要靠它们把指标、部门做成枚举参数并列全取值：
+        慢通道的轨迹通常只查了本次请求那一个指标的口径，也不一定查过部门表。
+        """
+        return [
+            *self._month_facts(request_text, today),
+            self._department_fact(request_text),
+            self._metric_fact(),
+            self._departments_fact(),
+        ]
+
+    def _departments_fact(self) -> str:
+        rows = self._query("SELECT dept, full_name FROM departments ORDER BY rowid")
+        listed = ", ".join(f"{dept} ({full_name})" for dept, full_name in rows)
+        return (
+            f"The departments table lists {len(rows)} departments "
+            f"(orders.dept uses the short name): {listed}."
+        )
+
+    def _metric_fact(self) -> str:
+        rows = self._query("SELECT metric, definition FROM metric_definitions ORDER BY rowid")
+        listed = " ".join(f"{metric}: {definition}" for metric, definition in rows)
+        return f"The metric_definitions table defines {len(rows)} metrics. {listed}"
 
     def _month_facts(self, request_text: str, today: date) -> list[str]:
         months = parse_months(request_text, today)

@@ -97,11 +97,14 @@ D6:
     include:
       request: {max_chars: 2000}
       tool_sequence: {max_items: 30, max_chars_each: 200}
+      # 每个启用技能一条摘要：用途、不适用描述、参数及取值范围、脚本调用的工具。只看选项里的
+      # when_to_use 时，Jev 分不出"同一类任务、只差一个参数取值"和"另一类任务"，总是判新建
+      skills: {max_items: 30, max_chars_each: 1200}
     exclude:
       - field: tool_outputs
         reason: 只按请求和步骤比对，具体数据与去重无关
-      - field: skills
-        reason: 候选技能的 when_to_use 作为 Choice 选项传入，不重复放进状态
+      - field: script
+        reason: 技能脚本只摘出调用的工具名（在 skills 里），不审阅代码
 
 D7:
   name: tool.admission

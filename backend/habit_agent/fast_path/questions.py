@@ -26,6 +26,9 @@ MATCH_TEXT = (
     "user for them. Do not choose none-of-the-above only because a value is missing."
 )
 NO_MATCH_OPTION = "None of the skills above fits this request."
+NOT_STATED = "not-stated"
+"""D3 单选的"请求没有说明"。没有这个选项时，Jev 对没提到的参数会以高把握猜一个取值。"""
+NOT_STATED_OPTION = "The request does not say which value it means; the user has to be asked."
 VERIFY_TEXT = (
     "A skill was run to handle the user's request. The state gives the request, the skill's "
     "name, the summary of what the skill did and found, and the side effects it staged for "
@@ -63,6 +66,7 @@ def enum_question(name: str, spec: Mapping[str, Any]) -> Question:
     options: dict[str, str | None] = {
         str(value): f"The request means {value} for {name}." for value in spec["enum"]
     }
+    options[NOT_STATED] = NOT_STATED_OPTION
     return Question(id=f"D3.{name}", point="D3", primitive="choice", text=text, options=options)
 
 

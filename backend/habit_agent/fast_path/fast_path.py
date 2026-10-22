@@ -227,7 +227,7 @@ class _Run:
                     "effects": [effect.to_dict() for effect in staged],
                 },
             )
-        verify = self._verify(skill, result.summary or "", staged)
+        verify = self._verify(skill, clarified or self._text, result.summary or "", staged)
         if verify is not None:
             self._discard(host, "verify_failed")
             usage = self._o._record_use(skill.name, "verify_failed")
@@ -372,12 +372,20 @@ class _Run:
         return skill
 
     def _verify(
-        self, skill: SkillVersion, summary: str, staged: Sequence[StagedEffect] = ()
+        self,
+        skill: SkillVersion,
+        request_text: str,
+        summary: str,
+        staged: Sequence[StagedEffect] = (),
     ) -> str | None:
-        """D4：状态里带上暂存清单，Jev 判断"按这个方案执行是否满足请求"。"""
+        """D4：状态里带上暂存清单，Jev 判断"按这个方案执行是否满足请求"。
+
+        反问过时请求带上回答：只看原文时，结果里出现原文没有的取值（如反问补上的部门），
+        Jev 会判为不满足请求。
+        """
         point = self._o._decisions.points["D4"]
         context = {
-            "request": self._text,
+            "request": request_text,
             "skill": skill.name,
             "summary": summary,
             "staged_effects": [effect.summary for effect in staged] or None,

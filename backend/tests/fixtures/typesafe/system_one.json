@@ -19,11 +19,11 @@
         },
         "q1": {
           "type": "choice",
-          "instructions": "The request in the state was just completed successfully with the listed tool calls. How should the skill library handle this run?",
+          "instructions": "The request in the state was just completed successfully with the listed tool calls. The state also lists the existing skills: what each one is for and not for, its parameters with their allowed values, and the tools its script calls. How should the skill library handle this run? A skill stands for a type of task, not for one request. Merge the run into an existing skill when that skill does the same type of task and the run differs only in a value the skill could take as a parameter: another metric (also one the skill does not list yet), another delivery format, another department, month, folder or field. Such a run still counts as the same type of task when it exports through another tool for another delivery format (for example make_chart instead of write_excel for a chart instead of a table), and when the skill's description or not-for text names only some of those values today (for example only the order count, or only tables): merging is how a skill grows to cover a new value, so prefer it over creating a new skill. Create a new skill only when the run needs differently shaped steps, such as comparing or combining several departments or months, rankings, trends or forecasts, or when it is a different kind of task altogether.",
           "criteria": {
-            "new": "Create a new skill: none of the existing skills covers this kind of request with these steps.",
-            "merge:monthly_dept_metric_report": "Merge into the existing skill monthly_dept_metric_report, which is for: The user asks for one business metric of a single department in a single month, delivered as a table or a chart.",
-            "discard": "Discard: an existing skill already handles exactly this kind of request, or this run should not become a skill."
+            "new": "Create a new skill: no existing skill does this type of task; the run needs differently shaped steps (several objects at once, rankings, trends, forecasts) or is a different kind of task.",
+            "merge:monthly_dept_metric_report": "Merge into the existing skill monthly_dept_metric_report: it does the same type of task; this run needs another value of one of its parameters, a value it hard-codes today (such as the metric or the delivery format), or one more parameter. monthly_dept_metric_report is for: The user asks for one business metric of a single department in a single month, delivered as a table or a chart.",
+            "discard": "Discard: a plain duplicate. An existing skill's parameters and allowed values already cover this exact request, so nothing about the skill needs to change."
           }
         },
         "q2": {
@@ -43,22 +43,22 @@
       "answers": {
         "q0": {
           "type": "noul",
-          "noul": 0.87
+          "noul": 0.88
         },
         "q1": {
           "type": "choice",
           "choice": "merge:monthly_dept_metric_report",
-          "confidence": 0.48,
+          "confidence": 0.79,
           "probabilities": {
-            "new": 0.12,
-            "merge:monthly_dept_metric_report": 0.65,
-            "discard": 0.23
+            "new": 0.04,
+            "merge:monthly_dept_metric_report": 0.86,
+            "discard": 0.1
           }
         },
         "q2": {
           "type": "score",
-          "score": 1.21,
-          "confidence": 0.69,
+          "score": 1.19,
+          "confidence": 0.71,
           "legend": {
             "0": "A single lookup",
             "1": "A few steps",
@@ -66,13 +66,13 @@
           },
           "probabilities": {
             "0": 0.0,
-            "1": 0.79,
-            "2": 0.21
+            "1": 0.81,
+            "2": 0.19
           }
         }
       },
       "usage": {
-        "input_tokens": 574,
+        "input_tokens": 878,
         "output_tokens": 85
       }
     }

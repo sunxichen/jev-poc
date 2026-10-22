@@ -3,8 +3,9 @@
 每个参数记录填充来源：rule、jev_choice（附把握）或 llm。规则只填 `x-fill-by: rule` 的参数
 （月份、文件夹名）；D3 只问 `x-fill-by: jev_choice` 且有取值域的枚举参数，多选参数（type:
 array，如 S2 的字段列表）按设计文档拆成每个候选值一个 Noul，把握不足时交给模型；规则和
-D3 都没填上的参数（含开放文本参数）一次性交给 param_filler 模型，输出 JSON。最后检查
-必填参数并按 params.schema.json 校验。
+D3 都没填上的参数（含开放文本参数）一次性交给 param_filler 模型，输出 JSON。D3 判为
+"请求没有说明"的必填参数不交给模型，直接算缺失（由调用方反问）。最后检查必填参数并按
+params.schema.json 校验。
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import Any, Literal
 
 from habit_agent.decision import Decision, DecisionClient, DecisionError, Question, assemble_state
 from habit_agent.events import EventType
-from habit_agent.fast_path.questions import enum_question, multi_enum_question
+from habit_agent.fast_path.questions import NOT_STATED, enum_question, multi_enum_question
 from habit_agent.forge.draft import params_errors
 from habit_agent.library import SkillVersion
 from habit_agent.llm import ChatMessage, LLMClient, LLMError, ModelConfig
@@ -84,7 +85,9 @@ class ParamFiller:
     ) -> ParamFill:
         schema = skill.params_schema
         properties: Mapping[str, Any] = schema.get("properties", {})
+        required = set(schema.get("required", []))
         filled: dict[str, FilledParam] = {}
+        unstated: set[str] = set()
         notes: list[str] = []
 
         def take(item: FilledParam) -> None:
@@ -132,7 +135,11 @@ class ParamFiller:
                     decision = by_id.get(f"D3.{name}")
                     if decision is None or not decision.governs:
                         continue
-                    if decision.passed and decision.answer.picked is not None:
+                    if decision.passed and decision.answer.picked == NOT_STATED:
+                        if name in required:
+                            unstated.add(name)
+                        notes.append(f"D3 判断请求没有说明 {name}")
+                    elif decision.passed and decision.answer.picked is not None:
                         value = _enum_value(values, decision.answer.picked)
                         take(FilledParam(name, value, "jev_choice", decision.answer.winner_prob))
                     else:
@@ -141,7 +148,11 @@ class ParamFiller:
                             f"{decision.answer.winner_prob:.2f} < {decision.point.threshold:.2f}）"
                         )
 
-        rest = {name: spec for name, spec in properties.items() if name not in filled}
+        rest = {
+            name: spec
+            for name, spec in properties.items()
+            if name not in filled and name not in unstated
+        }
         errors: list[str] = []
         if rest:
             generated, error = self._generate(rest, request_text, today, recorder, meter)

@@ -17,7 +17,7 @@ import pytest
 
 from habit_agent.agent import Request, RequestResult
 from habit_agent.decision import Question
-from habit_agent.fast_path import NO_MATCH
+from habit_agent.fast_path import NO_MATCH, NOT_STATED
 from habit_agent.library import SkillLibrary
 from habit_agent.settings import AgentConfig
 from tests.conftest import HarnessFactory
@@ -39,6 +39,7 @@ from tests.support.s1_skills import (
     narrow_script,
     s1_skill,
 )
+from tests.test_s1_scenario import DEPARTMENTS_FACT, METRIC_FACT
 
 FIRST: dict[str, Any] = {
     "dept": "华东",
@@ -57,6 +58,8 @@ SECOND_REQUEST = Request(text="请把华南部门8月的订单数整理成图表
 SECOND_FACTS = [
     "Data exists for the requested month 2026-08 (the database covers 2026-01 to 2026-09).",
     "The request mentions exactly one department: 华南.",
+    METRIC_FACT,
+    DEPARTMENTS_FACT,
 ]
 SKILL = S1_SKILL_NAME
 COLD_START: list[DecisionStep] = [{"D5": noul(0.9)}]
@@ -178,9 +181,10 @@ def test_one_jev_call_asks_d1_and_every_precondition(harness_factory: HarnessFac
     # month 由规则填好，只问三个枚举参数；D3 的状态只有请求原文
     assert [q.id for q in enum_call.questions] == ["D3.dept", "D3.metric", "D3.output_format"]
     assert enum_call.state == {"request": SECOND_REQUEST.text}
-    assert (
-        list(enum_call.questions[0].options or {}) == S1_PARAMS_SCHEMA["properties"]["dept"]["enum"]
-    )
+    assert list(enum_call.questions[0].options or {}) == [
+        *S1_PARAMS_SCHEMA["properties"]["dept"]["enum"],
+        NOT_STATED,
+    ]
     [d4] = verify_call.questions
     assert d4.primitive == "noul"
     assert verify_call.state["skill"] == SKILL
@@ -428,6 +432,8 @@ def test_month_without_data_fails_the_precondition(harness_factory: HarnessFacto
         "No data exists for the requested month 2026-11: it is later than the latest month "
         "with data (2026-09).",
         "The request mentions exactly one department: 华南.",
+        METRIC_FACT,
+        DEPARTMENTS_FACT,
     ]
     assert state["parsed"] == {"months": "2026-11"}
     assert result.fast is not None and result.fast.detail is not None

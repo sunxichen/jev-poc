@@ -48,7 +48,12 @@ def render_upgrade_request(
     how = (
         f"修复：快通道执行 {skill.name} v{skill.version} 失败，随后慢通道完成了同一条请求。"
         if operation == "repair"
-        else f"合并：这条新请求被判定应当并入 {skill.name}，请扩展它的覆盖范围。"
+        else (
+            f"合并：这条新请求被判定与 {skill.name} 属于同一类任务，应当并入它。请对比新请求"
+            "和当前技能，找出新请求在哪个维度（例如指标、交付格式）取了技能还不支持的值："
+            "已经是参数的就扩展取值，写死的就新增一个参数，并用 regression_params 给旧用例"
+            "补上原来写死的取值。not_for 里对跨对象对比、排名、趋势、预测等的排除要保留。"
+        )
     )
     schema = json.dumps(skill.params_schema, ensure_ascii=False, indent=2)
     parts = [
