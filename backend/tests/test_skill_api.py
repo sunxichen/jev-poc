@@ -195,6 +195,23 @@ def test_skills_history_and_diff_follow_a_repair(harness_factory: HarnessFactory
     )
     assert get(client, "/api/skills/nope/diff", 404)["error"] == "unknown_skill"
 
+    current = get(client, f"/api/skills/{SKILL}/files")  # 默认：当前版本
+    assert {key: current[key] for key in ("name", "version", "current_version", "versions")} == {
+        "name": SKILL,
+        "version": 2,
+        "current_version": 2,
+        "versions": [1, 2],
+    }
+    contents = {item["path"]: item["content"] for item in current["files"]}
+    assert list(contents) == ["SKILL.md", "params.schema.json", "run.py", "tests/cases.jsonl"]
+    assert "total_amount" in contents["run.py"] and PITFALL in contents["SKILL.md"]
+    assert "## v1 · 归纳" in current["changelog"] and "## v2 · 修复" in current["changelog"]
+    first = get(client, f"/api/skills/{SKILL}/files?version=1")
+    first_script = next(item["content"] for item in first["files"] if item["path"] == "run.py")
+    assert first["version"] == 1 and "total_amount" not in first_script
+    assert get(client, f"/api/skills/{SKILL}/files?version=3", 404)["error"] == "unknown_version"
+    assert get(client, "/api/skills/nope/files", 404)["error"] == "unknown_skill"
+
 
 def test_a_repair_stopped_by_the_ratchet_shows_in_the_history_only(
     harness_factory: HarnessFactory,

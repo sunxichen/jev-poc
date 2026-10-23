@@ -5,7 +5,7 @@ import { parseUnifiedDiff } from "@/lib/evolution"
 import { fetchSkillDiff, type FileDiff, type SkillDiff } from "@/lib/skills-api"
 import { cn } from "@/lib/utils"
 
-const FILE_LABELS: Record<string, string> = {
+export const FILE_LABELS: Record<string, string> = {
   "run.py": "技能脚本",
   "SKILL.md": "说明（含已知坑）",
   "params.schema.json": "参数定义",

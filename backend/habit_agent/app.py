@@ -43,6 +43,7 @@ from habit_agent.skill_catalog import (
     UnknownVersion,
     list_skills,
     skill_diff,
+    skill_files,
     skill_history,
 )
 
@@ -293,6 +294,11 @@ def create_app(
     def diff(name: str, from_version: int | None = None, to_version: int | None = None) -> Any:
         """两个版本快照之间的 unified diff；默认比较上一个版本和当前版本。"""
         return _guarded(lambda: skill_diff(demo.library(), name, from_version, to_version))
+
+    @app.get("/api/skills/{name}/files", response_model=None)
+    def files(name: str, version: int | None = None) -> Any:
+        """某个版本快照的文件原文（默认当前版本）和 CHANGELOG，供界面查看技能内容。"""
+        return _guarded(lambda: skill_files(demo.library(), name, version))
 
     # ---------------------------------------------------------------- 后台评测（回合 6）
 

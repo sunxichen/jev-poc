@@ -43,6 +43,18 @@ export type FileDiff = { path: string; changed: boolean; diff: string }
 
 export type SkillDiff = { name: string; from_version: number; to_version: number; files: FileDiff[] }
 
+export type SkillFile = { path: string; content: string }
+
+export type SkillFiles = {
+  name: string
+  version: number
+  current_version: number
+  status: SkillStatus
+  versions: number[]
+  files: SkillFile[]
+  changelog: string
+}
+
 export async function fetchSkills(): Promise<ApiResult<SkillSummary[]>> {
   const result = await call<{ skills: SkillSummary[] }>("GET", "/api/skills")
   return result.ok ? { ok: true, data: result.data.skills } : result
@@ -50,6 +62,12 @@ export async function fetchSkills(): Promise<ApiResult<SkillSummary[]>> {
 
 export function fetchSkillHistory(name: string): Promise<ApiResult<SkillHistory>> {
   return call("GET", `/api/skills/${encodeURIComponent(name)}/history`)
+}
+
+/** 某个版本快照的文件原文；不给版本号时是当前版本。 */
+export function fetchSkillFiles(name: string, version?: number): Promise<ApiResult<SkillFiles>> {
+  const suffix = version !== undefined ? `?version=${version}` : ""
+  return call("GET", `/api/skills/${encodeURIComponent(name)}/files${suffix}`)
 }
 
 /** 不给版本号时比较上一个版本和当前版本。 */

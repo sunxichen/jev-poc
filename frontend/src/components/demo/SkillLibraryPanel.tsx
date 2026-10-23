@@ -2,6 +2,7 @@ import { useState } from "react"
 
 import { DiffDialog } from "@/components/demo/DiffView"
 import { SectionTitle } from "@/components/demo/primitives"
+import { SkillContentDialog } from "@/components/demo/SkillContentDialog"
 import { useSkills } from "@/hooks/useSkillLibrary"
 import type { DemoState } from "@/lib/demo-state"
 import type { SkillStatus } from "@/lib/skills-api"
@@ -9,10 +10,11 @@ import { cn } from "@/lib/utils"
 
 const STATUS_LABELS: Record<SkillStatus, string> = { active: "启用", candidate: "待验证", disabled: "停用" }
 
-/** 技能库面板：每个技能的当前版本、状态、命中和成功次数；有多个版本时可以查看 diff。 */
+/** 技能库面板：每个技能的当前版本、状态、命中和成功次数；点开可以查看技能内容，有多个版本时可以查看 diff。 */
 export function SkillLibraryPanel({ state }: { state: DemoState }) {
   const skills = useSkills(state)
   const [viewing, setViewing] = useState<string | null>(null)
+  const [opened, setOpened] = useState<string | null>(null)
 
   return (
     <div>
@@ -29,10 +31,16 @@ export function SkillLibraryPanel({ state }: { state: DemoState }) {
           {skills.map((skill) => (
             <li key={skill.name} className="rounded-md bg-ivory px-3 py-2" title={skill.when_to_use}>
               <div className="flex items-baseline justify-between gap-2">
-                <span className="min-w-0 truncate font-mono text-tiny text-ink">{skill.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setOpened(skill.name)}
+                  className="min-w-0 truncate text-left font-mono text-tiny text-ink underline-offset-2 hover:underline"
+                >
+                  {skill.name}
+                </button>
                 <span className="shrink-0 text-small text-brand">v{skill.version}</span>
               </div>
-              <div className="mt-1 flex items-center gap-2 text-tiny text-stone">
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-tiny text-stone">
                 <span
                   className={cn(
                     "rounded-sm px-1.5 py-px",
@@ -44,21 +52,31 @@ export function SkillLibraryPanel({ state }: { state: DemoState }) {
                 <span>命中 {skill.matched}</span>
                 <span>成功 {skill.succeeded}</span>
                 {skill.needs_review ? <span className="text-warm">待复核</span> : null}
-                {skill.versions.length > 1 ? (
+                <span className="ml-auto flex gap-2">
                   <button
                     type="button"
-                    onClick={() => setViewing(skill.name)}
-                    className="ml-auto text-brand underline-offset-2 hover:underline"
+                    onClick={() => setOpened(skill.name)}
+                    className="text-brand underline-offset-2 hover:underline"
                   >
-                    查看 diff
+                    查看内容
                   </button>
-                ) : null}
+                  {skill.versions.length > 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => setViewing(skill.name)}
+                      className="text-brand underline-offset-2 hover:underline"
+                    >
+                      查看 diff
+                    </button>
+                  ) : null}
+                </span>
               </div>
             </li>
           ))}
         </ul>
       )}
       {viewing ? <DiffDialog name={viewing} onClose={() => setViewing(null)} /> : null}
+      {opened ? <SkillContentDialog name={opened} onClose={() => setOpened(null)} /> : null}
     </div>
   )
 }

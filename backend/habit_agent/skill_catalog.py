@@ -56,6 +56,29 @@ def skill_diff(
     return library.diff(name, start, to).to_dict()
 
 
+def skill_files(
+    library: SkillLibrary | None, name: str, version: int | None = None
+) -> dict[str, Any]:
+    """某个版本快照的全部文件原文（默认当前版本），外加整个技能的 CHANGELOG。"""
+    library = _require(library, name)
+    meta = library.meta(name)
+    current = int(meta["current_version"])
+    shown = version if version is not None else current
+    versions = library.versions(name)
+    if shown not in versions:
+        raise UnknownVersion(f"技能 {name} 没有版本 v{shown}")
+    files = library.version_files(name, shown)
+    return {
+        "name": name,
+        "version": shown,
+        "current_version": current,
+        "status": meta["status"],
+        "versions": versions,
+        "files": [{"path": path, "content": content} for path, content in files.items()],
+        "changelog": library.changelog(name),
+    }
+
+
 def _require(library: SkillLibrary | None, name: str) -> SkillLibrary:
     if library is None or name not in library.skill_names():
         raise UnknownSkill(f"技能库中没有技能：{name}")

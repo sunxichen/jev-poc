@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from habit_agent.library.evolution import (
+    VERSION_FILES,
     HistoryEntry,
     UpgradeOperation,
     VersionDiff,
@@ -284,6 +285,21 @@ class SkillLibrary:
             if not directory.is_dir():
                 raise KeyError(f"技能 {name} 没有版本 v{version}")
         return diff_versions(name, dirs[0], dirs[1], from_version, to_version)
+
+    def version_files(self, name: str, version: int) -> dict[str, str]:
+        """某个版本快照里各文件的原文，按 SKILL.md、参数定义、技能脚本、回归用例的顺序。"""
+        version_dir = self._skill_dir(name) / VERSIONS_DIR / f"v{version}"
+        if not version_dir.is_dir():
+            raise KeyError(f"技能 {name} 没有版本 v{version}")
+        return {
+            path: (version_dir / path).read_text(encoding="utf-8")
+            for path in VERSION_FILES
+            if (version_dir / path).is_file()
+        }
+
+    def changelog(self, name: str) -> str:
+        path = self._skill_dir(name) / CHANGELOG_FILE
+        return path.read_text(encoding="utf-8") if path.is_file() else ""
 
     def get(self, name: str) -> SkillVersion:
         """技能的当前版本。"""

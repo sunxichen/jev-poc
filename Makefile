@@ -41,7 +41,7 @@ gen-events:
 ## 同时启动 FastAPI 与 Vite（Vite 把 /api 代理到后端）
 dev:
 	@echo "FastAPI: http://$(BACKEND_HOST):$(BACKEND_PORT)  Vite: http://localhost:$(FRONTEND_PORT)"
-	@( cd $(BACKEND_DIR) && exec uv run uvicorn habit_agent.app:app --host $(BACKEND_HOST) --port $(BACKEND_PORT) --reload ) & \
+	@( cd $(BACKEND_DIR) && exec uv run uvicorn habit_agent.app:app --host $(BACKEND_HOST) --port $(BACKEND_PORT) --reload --timeout-graceful-shutdown 1 ) & \
 	backend_pid=$$!; \
 	( cd $(FRONTEND_DIR) && exec pnpm dev --port $(FRONTEND_PORT) ) & \
 	frontend_pid=$$!; \
