@@ -1,6 +1,6 @@
 # 20 费用统一按人民币计：每条请求的费用、本场累计、评测与报告
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: 18
 
@@ -37,15 +37,23 @@ DeepSeek 接口不返回金额，只返回 token（`prompt_tokens` 含缓存命�
 
 ## Acceptance criteria
 
-- [ ] 单价表为人民币，DeepSeek 两个模型的高峰价与上面一致；Jev 按配置的汇率（默认 6.72）从 0.042 美元换算；有单元测试固定换算
-- [ ] 主入口 seam（Fake 后端）：一条慢通道请求、一条快通道命中请求，`metrics_updated` 的 cost 带人民币金额（大模型 / Jev / 合计），与单价表按 token 计算的结果一致；学习结束事件带学习费用
-- [ ] 演示界面：计量卡片显示费用与拆分；命中时有费用节省条；顶栏累计费用含学习、重置后清零（前端 reducer / view 有测试）
-- [ ] 评测面板、report.json、report.md 全部是人民币，代码中不再有美元金额字段（Jev 的美元原价与汇率除外）
-- [ ] 正式报告已用新单价表离线重算并更新
-- [ ] `make check` 通过
+- [x] 单价表为人民币，DeepSeek 两个模型的高峰价与上面一致；Jev 按配置的汇率（默认 6.72）从 0.042 美元换算；有单元测试固定换算
+- [x] 主入口 seam（Fake 后端）：一条慢通道请求、一条快通道命中请求，`metrics_updated` 的 cost 带人民币金额（大模型 / Jev / 合计），与单价表按 token 计算的结果一致；学习结束事件带学习费用
+- [x] 演示界面：计量卡片显示费用与拆分；命中时有费用节省条；顶栏累计费用含学习、重置后清零（前端 reducer / view 有测试）
+- [x] 评测面板、report.json、report.md 全部是人民币，代码中不再有美元金额字段（Jev 的美元原价与汇率除外）
+- [x] 正式报告已用新单价表离线重算并更新
+- [x] `make check` 通过
 
 ## Blocked by
 
 - 18 冻结评测集、校准阈值、正式报告与彩排（`18-freeze-eval-calibrate-rehearse.md`）
 
 ## Comments
+
+验收（Orchestrator，2026-10-23，合入 9edbc21）：
+- 单价表移到 `habit_agent/pricing.py`（评测包再导出），改为元 / 百万 token：DeepSeek 用官方中文价格页高峰价（flash 2 / 0.04 / 8，v4-pro 9 / 0.30 / 27）；Jev 保留 0.042 美元原价，按 `Settings.usd_cny_rate`（默认 6.72，环境变量 `USD_CNY_RATE`）换算。演示请求（agent 模型）、学习（forge 模型）、评测报告共用 `Pricing.cost`。
+- `metrics_updated` / `forge_finished` 的 cost 带 `cny {llm, jev, total}`；评测事件、report.json、report.md 的 `usd` 全部改为 `cny`。旧的美元报告在读回时按当前单价表离线重算。
+- 界面：计量区第一张为「费用」宽卡片（大模型 / Jev 拆分），命中时多一条费用节省条；顶栏「本场 ¥… / 含学习 ¥…」，重置清零；学习句子带金额；回合 6 坐标轴与汇总改为元。
+- 正式报告 `backend/evals/reports/default-20261022.{md,json}` 已离线重算：快通道组总账 ¥1.62（学习 ¥1.41），基线组 ¥0.3555；平均每条费用快通道 ¥0.0043、基线 ¥0.0071；按 token 第 11 条回本，按费用和耗时在 50 条内未回本。
+- `make check` 在 main 上全绿（pytest 342 passed / 4 deselected，vitest 76 passed，pyright 0 errors）。浏览器在 1024 / 1512 宽度下检查顶栏和回合 6 面板（读回 default-formal-20261022）正常。
+- 遗留：按费用回本要远超 50 条（学习费用主要花在 v4-pro 上）；演示时讲成本要说清"学习是一次性投入"。`EvalRunner` 内部事件的 cny 固定按默认汇率，只有覆盖汇率时会和报告不一致（不展示）。
