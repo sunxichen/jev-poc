@@ -26,10 +26,10 @@ from typing import Any, Literal
 
 from habit_agent.decision import WallClock, utc_now
 from habit_agent.evals.eval_set import EvalSet
-from habit_agent.evals.pricing import DEFAULT_PRICING, Pricing
 from habit_agent.evals.report import build_report, case_rows, summarize, write_report
 from habit_agent.evals.runner import LANES, CaseResult, EvalRun, EvalRunner, Lane, OnCase
 from habit_agent.events import EventType
+from habit_agent.pricing import DEFAULT_PRICING, Pricing
 
 logger = logging.getLogger(__name__)
 
@@ -124,21 +124,21 @@ def lane_summary(summary: Mapping[str, Any]) -> Row:
         "trap_rejection_rate": summary["trap_rejection_rate"],
         "mean_llm_tokens": per_request["mean_llm_tokens"],
         "mean_ms": per_request["mean_ms"],
-        "mean_usd": per_request["mean_usd"],
+        "mean_cny": per_request["mean_cny"],
         "forge_runs": summary["total"]["forge_runs"],
     }
 
 
 def _totals(rows: Sequence[Row]) -> Row:
     forges = [row["forge"] for row in rows if row["forge"] is not None]
-    last = rows[-1]["cumulative"] if rows else {"usd": 0.0, "llm_tokens": 0, "ms": 0}
+    last = rows[-1]["cumulative"] if rows else {"cny": 0.0, "llm_tokens": 0, "ms": 0}
     return {
-        "usd": float(last["usd"]),
+        "cny": float(last["cny"]),
         "llm_tokens": round(last["llm_tokens"]),
         "ms": round(last["ms"]),
         "jev_input_tokens": sum(row["jev_input_tokens"] for row in rows)
         + sum(forge["jev_input_tokens"] for forge in forges),
-        "learning_usd": float(sum(forge["usd"] for forge in forges)),
+        "learning_cny": float(sum(forge["cny"] for forge in forges)),
         "learning_llm_tokens": sum(forge["llm_tokens"] for forge in forges),
         "learning_ms": sum(forge["ms"] for forge in forges),
     }
@@ -173,7 +173,7 @@ def progress_data(
             "llm_cached_tokens": row["llm_cached_tokens"],
             "jev_input_tokens": row["jev_input_tokens"],
             "ms": row["ms"],
-            "usd": float(row["request_usd"]),
+            "cny": float(row["request_cny"]),
         },
         "forge": {
             "operation": forge["operation"],
@@ -183,7 +183,7 @@ def progress_data(
             "llm_tokens": forge["llm_tokens"],
             "jev_input_tokens": forge["jev_input_tokens"],
             "ms": forge["ms"],
-            "usd": float(forge["usd"]),
+            "cny": float(forge["cny"]),
         }
         if forge is not None
         else None,
@@ -536,10 +536,21 @@ class BackgroundEval:
         path = self._run_dir(run_id)
         if self._status(path) == "running":
             raise EvalNotFinished(run_id)
-        if not (path / "report.json").exists() or not (path / "report.md").exists():
-            # 命令行中途退出的运行没有报告：按已完成的用例补一份
+        if not self._report_is_current(path):
+            # 命令行中途退出的运行没有报告：按已完成的用例补一份。单价表变过（例如旧报告
+            # 还是美元）时按当前单价表重算，逐条结果不变，不需要重新调用模型
             write_report(EvalRun.load(path), path, self._pricing)
         return path
+
+    def _report_is_current(self, path: Path) -> bool:
+        json_path = path / "report.json"
+        if not json_path.exists() or not (path / "report.md").exists():
+            return False
+        try:
+            saved = json.loads(json_path.read_text(encoding="utf-8")).get("pricing")
+        except (OSError, ValueError):
+            return False
+        return saved == self._pricing.to_dict()
 
     def _run_dir(self, run_id: str) -> Path:
         path = self._runs_dir / run_id

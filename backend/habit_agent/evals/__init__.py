@@ -13,7 +13,6 @@ from habit_agent.evals.generator import (
     generate,
     interleave,
 )
-from habit_agent.evals.pricing import DEFAULT_PRICING, ModelPrice, Pricing
 from habit_agent.evals.report import (
     METRIC_DEFINITIONS,
     build_report,
@@ -31,6 +30,7 @@ from habit_agent.evals.runner import (
     LaneBackends,
     LaneRun,
 )
+from habit_agent.pricing import DEFAULT_PRICING, ModelPrice, Pricing
 
 __all__ = [
     "DEFAULT_KIND_RATIOS",

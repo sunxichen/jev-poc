@@ -17,8 +17,11 @@ export class EventScript {
   }
 }
 
-export function cost(partial: Partial<CostData> & { llm_in?: number; llm_out?: number }): CostData {
-  const { llm_in = 0, llm_out = 0, ...rest } = partial
+/** `cny_llm` / `cny_jev`：后端按单价表估算好的费用（元），前端只展示。 */
+export function cost(
+  partial: Partial<CostData> & { llm_in?: number; llm_out?: number; cny_llm?: number; cny_jev?: number },
+): CostData {
+  const { llm_in = 0, llm_out = 0, cny_llm = 0, cny_jev = 0, ...rest } = partial
   return {
     llm_calls: 0,
     llm_tokens: { input_tokens: llm_in, output_tokens: llm_out, cached_tokens: 0 },
@@ -31,6 +34,7 @@ export function cost(partial: Partial<CostData> & { llm_in?: number; llm_out?: n
     jev_ms: 0,
     clarifications: 0,
     superfluous_clarifications: 0,
+    cny: { llm: cny_llm, jev: cny_jev, total: cny_llm + cny_jev },
     ...rest,
   }
 }
@@ -79,7 +83,7 @@ export function coldStart(script: EventScript, id = "req_0001", skill = "monthly
       request_id: id,
       path: "slow",
       fallback_reason: null,
-      cost: cost({ llm_calls: 6, llm_in: 15200, llm_out: 600, llm_ms: 34300, tool_calls: 5, tool_ms: 300, total_ms: 34650 }),
+      cost: cost({ llm_calls: 6, llm_in: 15200, llm_out: 600, llm_ms: 34300, tool_calls: 5, tool_ms: 300, total_ms: 34650, cny_llm: 0.0213 }),
       skill_usage: null,
       check: { verdict: "pass", reasons: [] },
     })
@@ -111,7 +115,7 @@ export function coldStart(script: EventScript, id = "req_0001", skill = "monthly
           previous_version: null,
           merge_target: null,
           attempts: 1,
-          cost: cost({ llm_calls: 1, total_ms: 180000 }),
+          cost: cost({ llm_calls: 1, total_ms: 180000, cny_llm: 0.165, cny_jev: 0.0001 }),
         })
         .busy(null, id)
       return script
@@ -182,7 +186,7 @@ export function repair(script: EventScript, id: string, skill = "monthly_dept_sa
       previous_version: 1,
       merge_target: null,
       attempts: 1,
-      cost: cost({ llm_calls: 1, total_ms: 90000 }),
+      cost: cost({ llm_calls: 1, total_ms: 90000, cny_llm: 0.12 }),
     })
     .busy(null, id)
   return script
@@ -294,7 +298,7 @@ export function matched(script: EventScript, id: string, skill: string, d2: numb
   return script
 }
 
-/** 命中：合计 3.1 秒，大模型 1 次 1,050 token，Jev 190 token。 */
+/** 命中：合计 3.1 秒，大模型 1 次 1,050 token，Jev 190 token；费用 ¥0.0030 + ¥0.0000536。 */
 export function fastHit(script: EventScript, id = "req_0002", skill = "monthly_dept_sales_table") {
   script.busy("request").emit("request_received", { request_id: id, text: "统计华南区8月的销售额，做成表格", scenario: null })
   matched(script, id, skill)
@@ -319,7 +323,7 @@ export function fastHit(script: EventScript, id = "req_0002", skill = "monthly_d
       request_id: id,
       path: "fast_hit",
       fallback_reason: null,
-      cost: cost({ llm_calls: 1, llm_in: 900, llm_out: 150, llm_ms: 600, tool_calls: 2, tool_ms: 50, total_ms: 3100, jev_calls: 3, jev_input_tokens: 190, jev_ms: 980 }),
+      cost: cost({ llm_calls: 1, llm_in: 900, llm_out: 150, llm_ms: 600, tool_calls: 2, tool_ms: 50, total_ms: 3100, jev_calls: 3, jev_input_tokens: 190, jev_ms: 980, cny_llm: 0.003, cny_jev: 0.0000536 }),
       skill_usage: null,
       check: null,
     })

@@ -6,11 +6,13 @@ import {
   currentRequest,
   fastTotals,
   forgeSentence,
+  formatCny,
   meterCards,
   prunedLabel,
   pruningSentence,
   pruningSummary,
   savings,
+  sessionCost,
   slowClarification,
   slowReference,
   stageRows,
@@ -175,7 +177,12 @@ describe("命中：快通道决策归约与对照", () => {
     const saved = savings(request, slowReference(state, request))!
     expect(Math.round(saved.tokenSaved * 100)).toBe(92)
     expect(Math.round(saved.timeSaved * 100)).toBe(91)
+    // 费用：¥0.0030536 对照冷启动的 ¥0.0213
+    expect(saved.fast.cny).toBeCloseTo(0.0030536)
+    expect(saved.slow.cny).toBeCloseTo(0.0213)
+    expect(Math.round(saved.cnySaved! * 100)).toBe(86)
     expect(meterCards(request)).toEqual([
+      { label: "费用", value: "¥0.0031", sub: "大模型 ¥0.0030 · Jev ¥0.000054", wide: true },
       { label: "token", value: "1,240", sub: "大模型 1,050 · Jev 190" },
       { label: "耗时", value: "3.1s", sub: "Jev 1.0s · 工具 0.1s" },
       { label: "大模型", value: "1 次", sub: "补参数" },
@@ -451,6 +458,57 @@ describe("环境变化与重置", () => {
     expect(reduceEvents(reset.events, opened).requests.map((r) => r.id)).toEqual(["req_0003"])
   })
 })
+describe("费用：每条请求、学习与本场累计", () => {
+  it("金额统一为 ¥ 加足够的小数位，不会显示成 ¥0.00", () => {
+    expect(formatCny(0)).toBe("¥0")
+    expect(formatCny(0.0213)).toBe("¥0.0213")
+    expect(formatCny(0.0000536)).toBe("¥0.000054")
+    expect(formatCny(0.0004)).toBe("¥0.0004")
+    expect(formatCny(1.6)).toBe("¥1.60")
+    for (const value of [0.001, 0.00001, 0.0000012]) expect(formatCny(value)).not.toMatch(/^¥0\.0+$/)
+  })
+
+  it("慢通道请求的计量卡片显示费用，拆成大模型和 Jev", () => {
+    const script = new EventScript()
+    coldStart(script)
+    expect(meterCards(current(reduceEvents(script.events)))![0]).toEqual({
+      label: "费用",
+      value: "¥0.0213",
+      sub: "大模型 ¥0.0213 · Jev ¥0",
+      wide: true,
+    })
+  })
+
+  it("本场累计含全部请求和学习；学习进行中还不计", () => {
+    const script = new EventScript()
+    const learning = coldStart(script)
+    expect(sessionCost(reduceEvents(script.events))).toEqual({ requests: 0.0213, learning: 0, total: 0.0213 })
+    learning.learn()
+    fastHit(script)
+    const total = sessionCost(reduceEvents(script.events))
+    expect(total.requests).toBeCloseTo(0.0213 + 0.0030536)
+    expect(total.learning).toBeCloseTo(0.1651)
+    expect(total.total).toBeCloseTo(0.0213 + 0.0030536 + 0.1651)
+  })
+
+  it("修复的学习费用也算进本场累计", () => {
+    const script = new EventScript()
+    coldStart(script).learn()
+    fastHit(script, "req_0002")
+    repair(script, "req_0002")
+    expect(sessionCost(reduceEvents(script.events)).learning).toBeCloseTo(0.1651 + 0.12)
+  })
+
+  it("重置演示后本场累计清零", () => {
+    const script = new EventScript()
+    coldStart(script).learn()
+    script.emit("demo_reset", { archived_to: "runtime/demo-archive/20261021-093000" })
+    expect(sessionCost(reduceEvents(script.events))).toEqual({ requests: 0, learning: 0, total: 0 })
+    fastHit(script, "req_0002")
+    expect(sessionCost(reduceEvents(script.events)).total).toBeCloseTo(0.0030536)
+  })
+})
+
 describe("事件流的健壮性", () => {
   it("重复或倒序的序号被忽略", () => {
     const script = new EventScript()

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react"
 
 import type { SubmitResult } from "@/lib/api"
 import type { BusyView } from "@/lib/demo-state"
+import { formatCny, type SessionCost } from "@/lib/demo-view"
 import { cn } from "@/lib/utils"
 
 const SCALES = [1, 1.15, 1.3]
@@ -34,6 +35,7 @@ export function TopBar({
   onToggleFastPath,
   pruning,
   onTogglePruning,
+  cost,
 }: {
   busy: BusyView
   connected: boolean
@@ -44,6 +46,8 @@ export function TopBar({
   /** 入口裁剪开关；还没读到时为 null。 */
   pruning: boolean | null
   onTogglePruning: () => void
+  /** 本场演示的累计费用（请求 + 学习），重置演示后清零。 */
+  cost: SessionCost
 }) {
   const [text, setText] = useState("")
   const [message, setMessage] = useState<string | null>(null)
@@ -88,6 +92,15 @@ export function TopBar({
         </button>
       </form>
       <div className="flex shrink-0 items-center gap-4 text-small text-warm">
+        <div
+          className="flex flex-col items-end leading-tight"
+          title={`本场演示累计费用（按单价表估算）：请求 ${formatCny(cost.requests)} + 学习 ${formatCny(cost.learning)}。重置演示后清零。`}
+        >
+          <span>
+            本场 <span className="text-brand">{formatCny(cost.total)}</span>
+          </span>
+          <span className="text-tiny text-stone">含学习 {formatCny(cost.learning)}</span>
+        </div>
         <button
           type="button"
           onClick={onToggleFastPath}

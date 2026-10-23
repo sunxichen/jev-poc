@@ -25,13 +25,24 @@ export function MeterPanel({
             animate={{ opacity: 1 }}
             transition={{ duration: 0.3 }}
           >
-            {cards.map((card) => (
-              <div key={card.label} className="rounded-md bg-ivory px-3 py-2.5">
-                <div className="text-tiny text-stone">{card.label}</div>
-                <div className="mt-1 text-title text-brand">{card.value}</div>
-                <div className="mt-0.5 text-tiny leading-snug text-stone">{card.sub}</div>
-              </div>
-            ))}
+            {cards.map((card) =>
+              card.wide ? (
+                <div
+                  key={card.label}
+                  className="col-span-full flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-md bg-ivory px-3 py-2"
+                >
+                  <span className="text-tiny text-stone">{card.label}</span>
+                  <span className="text-title text-brand">{card.value}</span>
+                  <span className="text-tiny leading-snug text-stone">{card.sub}</span>
+                </div>
+              ) : (
+                <div key={card.label} className="rounded-md bg-ivory px-3 py-2.5">
+                  <div className="text-tiny text-stone">{card.label}</div>
+                  <div className="mt-1 text-title text-brand">{card.value}</div>
+                  <div className="mt-0.5 text-tiny leading-snug text-stone">{card.sub}</div>
+                </div>
+              ),
+            )}
           </motion.div>
         ) : (
           <div className="mt-3 text-small text-stone">处理完成后显示</div>
@@ -41,6 +52,7 @@ export function MeterPanel({
           <div className="mt-4 flex flex-col gap-2">
             <SavingBar label="token" ratio={saved.tokenSaved} />
             <SavingBar label="耗时" ratio={saved.timeSaved} />
+            {saved.cnySaved !== null ? <SavingBar label="费用" ratio={saved.cnySaved} /> : null}
           </div>
         ) : null}
       </div>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { demoReducer, initialDemoState, reduceEvents } from "@/lib/demo-state"
-import { forgeStages, latestUpgrade, parseUnifiedDiff } from "@/lib/evolution"
+import { forgeStages, latestUpgrade, learnSentence, parseUnifiedDiff } from "@/lib/evolution"
 import { SKILL, distill, hit, mergeRound, notWorth, repairRound, slowRequest } from "@/test/evolution-fixtures"
 import { EventScript } from "@/test/fixtures"
 
@@ -35,15 +35,17 @@ describe("技能进化：归纳", () => {
     ])
   })
 
-  it("学完：重放通过，v1 入库，记下学习耗时和 token", () => {
+  it("学完：重放通过，v1 入库，记下学习耗时、token 和费用", () => {
     const state = reduceEvents(coldStart().events)
     const [run] = state.evolution.runs
+    expect(learnSentence(run)).toBe("学习用了 150.0 秒、13,380 token、¥0.3097（不计入单次成本）")
     expect(run).toMatchObject({
       status: "done",
       outcome: "admitted",
       attempts: 1,
       learnMs: 150000,
       learnTokens: 13380,
+      learnCny: 0.3096 + 0.000107,
       result: { kind: "admitted", name: SKILL, version: 1, status: "active", needsReview: false },
     })
     expect(stageSummary(forgeStages(run))).toEqual([

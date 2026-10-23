@@ -4,8 +4,8 @@ import { DiffDialog, FileDiffView, changedFiles } from "@/components/demo/DiffVi
 import { InfoTip, SectionTitle } from "@/components/demo/primitives"
 import { useSkillEvolution } from "@/hooks/useSkillLibrary"
 import type { DemoState } from "@/lib/demo-state"
-import { forgeSentence, formatPercent, formatSeconds, formatTokens } from "@/lib/demo-view"
-import { forgeStages, latestUpgrade, type ForgeRun, type StageStatus } from "@/lib/evolution"
+import { forgeSentence, formatPercent } from "@/lib/demo-view"
+import { forgeStages, latestUpgrade, learnSentence, type ForgeRun, type StageStatus } from "@/lib/evolution"
 import type { HistoryEntry } from "@/lib/skills-api"
 import { cn } from "@/lib/utils"
 
@@ -147,11 +147,7 @@ function RunCard({ run }: { run: ForgeRun }) {
           <div className="text-stone">回归用例增加到 {result.cases} 条</div>
         </div>
       ) : null}
-      {run.status === "done" && run.learnMs !== null ? (
-        <div className="text-tiny text-stone">
-          学习用了 {formatSeconds(run.learnMs)}、{formatTokens(run.learnTokens ?? 0)} token（不计入单次成本）
-        </div>
-      ) : null}
+      {learnSentence(run) ? <div className="text-tiny text-stone">{learnSentence(run)}</div> : null}
     </section>
   )
 }

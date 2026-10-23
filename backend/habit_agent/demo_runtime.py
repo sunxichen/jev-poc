@@ -78,6 +78,7 @@ def build_demo_runtime(settings: Settings) -> DemoRuntime:
             fallback=LLMJudgeBackend(llm, settings.agent.models.judge),
         ),
         config=settings.agent,
+        pricing=settings.pricing(),
     )
 
     def close() -> None:

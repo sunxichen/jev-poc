@@ -7,7 +7,7 @@
 
 手算口径同 test_eval_run：慢通道每步 1000 输入 / 50 输出 token、100 ms，冷启动 6 步；技能工坊
 每次 6000 / 1800 token、20000 ms；Jev 每次 300 输入 token、250 ms。单价：两个模型输入 100、
-输出 200（美元 / 百万 token），Jev 输入 10。
+输出 200（元 / 百万 token），Jev 输入 5 美元按汇率 2 换成 10 元。
 """
 
 from __future__ import annotations
@@ -57,7 +57,8 @@ PRICING = Pricing(
         "deepseek-flash": ModelPrice(input_per_m=100, cached_input_per_m=10, output_per_m=200),
         "deepseek-v4-pro": ModelPrice(input_per_m=100, cached_input_per_m=10, output_per_m=200),
     },
-    jev_input_per_m=10,
+    jev_input_usd_per_m=5,
+    usd_cny_rate=2,
     source="测试单价",
 )
 A = {"dept": "华东", "month": "2026-09", "metric": "销售额", "output_format": "表格"}
@@ -279,11 +280,11 @@ def test_background_eval_streams_progress_per_case_then_the_report_summary(
         "llm_tokens": 7800,
         "jev_input_tokens": 300,
         "ms": 20250,
-        "usd": pytest.approx(0.963),
+        "cny": pytest.approx(0.963),
     }
     # 累计总账（含学习）：金额 1.623 1.632 1.745；token 14100 14100 15150；耗时 20850 21600 21950
     assert [
-        (p["cumulative"]["usd"], p["cumulative"]["llm_tokens"], p["cumulative"]["ms"]) for p in fast
+        (p["cumulative"]["cny"], p["cumulative"]["llm_tokens"], p["cumulative"]["ms"]) for p in fast
     ] == [
         (pytest.approx(1.623), 14100, 20850),
         (pytest.approx(1.632), 14100, 21600),
@@ -293,7 +294,7 @@ def test_background_eval_streams_progress_per_case_then_the_report_summary(
     assert fast[-1]["cumulative"]["learning_llm_tokens"] == 7800
     assert fast[-1]["cumulative"]["jev_input_tokens"] == 300 + 900 + 300
     assert [
-        (p["cumulative"]["usd"], p["cumulative"]["llm_tokens"], p["cumulative"]["ms"])
+        (p["cumulative"]["cny"], p["cumulative"]["llm_tokens"], p["cumulative"]["ms"])
         for p in baseline
     ] == [
         (pytest.approx(0.66), 6300, 600),
@@ -309,7 +310,7 @@ def test_background_eval_streams_progress_per_case_then_the_report_summary(
     assert finished_data["status"] == "finished" and finished_data["error"] is None
     summary = finished_data["summary"]
     # 学习成本在 3 条内追不回来：三个口径都没有回本
-    assert summary["break_even"] == {"usd": None, "llm_tokens": None, "ms": None}
+    assert summary["break_even"] == {"cny": None, "llm_tokens": None, "ms": None}
     assert [lane["lane"] for lane in summary["lanes"]] == ["fast", "baseline"]
     assert summary["lanes"][0]["total"] == fast[-1]["cumulative"]
     targets = {t["metric"]: (t["actual"], t["met"]) for t in summary["targets"]}
@@ -342,6 +343,27 @@ def test_eval_uses_its_own_skill_library_and_leaves_the_demo_untouched(
     assert not any((out / "baseline-r1" / "skills").glob("*/SKILL.md"))
     assert setup.harness.library.skill_names() == []
     assert setup.harness.events == []
+
+
+def test_report_with_an_old_price_table_is_recomputed_offline(
+    finished: tuple[Setup, Backends, list[dict[str, Any]]],
+) -> None:
+    """旧运行的报告还是按美元单价表写的：取报告时按当前单价表从逐条结果重算，不调用模型。"""
+    setup, backends, _ = finished
+    out = setup.runs_dir / RUN_ID
+    stale = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    stale["pricing"] = {"unit": "USD / 1M tokens"}
+    (out / "report.json").write_text(json.dumps(stale), encoding="utf-8")
+    (out / "report.md").write_text("# 旧报告 $0.0100", encoding="utf-8")
+
+    report = setup.client.get(f"/api/evals/runs/{RUN_ID}/report").json()
+
+    assert report["pricing"] == PRICING.to_dict()
+    assert report["lanes"][0]["summary"]["total"]["cny"] == pytest.approx(1.745)
+    markdown = setup.client.get(f"/api/evals/runs/{RUN_ID}/report.md").text
+    assert markdown.startswith("# 评测报告：tiny") and "$" not in markdown
+    assert "¥1.75" in markdown
+    assert backends.all_used()
 
 
 def test_sets_lists_the_frozen_eval_sets_with_the_default_first(

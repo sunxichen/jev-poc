@@ -38,6 +38,7 @@ from habit_agent.library import (
 )
 from habit_agent.llm import ChatMessage, LLMClient, LLMError, ModelConfig
 from habit_agent.metering import Clock, Meter, PerRequestCost, default_clock, elapsed_ms
+from habit_agent.pricing import DEFAULT_PRICING, Pricing, cost_payload
 from habit_agent.scenarios import Outcome, ScenarioSet, scenario_checkpoint
 from habit_agent.tools_sdk import ToolHost
 from habit_agent.trace import Trace, TraceStore
@@ -104,8 +105,11 @@ class SkillForge:
         max_retries: int = 2,
         clock: Clock = default_clock,
         now: WallClock = utc_now,
+        pricing: Pricing = DEFAULT_PRICING,
     ):
+        """`pricing`：`forge_finished` 的 cost 里按 forge 模型估算的人民币金额。"""
         self._now = now
+        self._pricing = pricing
         self._upgrader = SkillUpgrader(
             llm=llm,
             model=model,
@@ -444,8 +448,7 @@ class SkillForge:
         )
         return self._finish(report, emit)
 
-    @staticmethod
-    def _finish(report: ForgeReport, emit: Emit) -> ForgeReport:
+    def _finish(self, report: ForgeReport, emit: Emit) -> ForgeReport:
         emit(
             "forge_finished",
             {
@@ -457,7 +460,7 @@ class SkillForge:
                 "previous_version": report.previous_version,
                 "merge_target": report.merge_target,
                 "attempts": len(report.attempts),
-                "cost": report.cost.to_dict(),
+                "cost": cost_payload(report.cost, self._pricing, self._model.name),
             },
         )
         return report

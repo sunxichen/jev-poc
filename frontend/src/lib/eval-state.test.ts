@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { reduceEvents } from "@/lib/demo-state"
 import type { EvalLaneSummaryData, EvalProgressData, EvalSummaryData } from "@/lib/events.generated"
 import { evalFromSnapshot, type EvalLane } from "@/lib/eval-state"
-import { breakEven, breakEvenText, caseRows, curve, statusLine, summaryRows } from "@/lib/eval-view"
+import { AXIS_LABELS, breakEven, breakEvenText, caseRows, curve, formatTick, statusLine, summaryRows } from "@/lib/eval-view"
 import { EventScript } from "@/test/fixtures"
 
 const RUN = "s1-smoke-n4-20261021-093000"
@@ -28,17 +28,17 @@ function laneSummary(partial: Partial<EvalLaneSummaryData> = {}): EvalLaneSummar
     trap_rejection_rate: null,
     mean_llm_tokens: 10000,
     mean_ms: 30000,
-    mean_usd: 0.01,
+    mean_cny: 0.01,
     forge_runs: 0,
     ...partial,
   }
 }
 
-/** 一组做完第 `index` 条；`usd` 等是到这一条为止的累计值。 */
+/** 一组做完第 `index` 条；`cny` 等是到这一条为止的累计值。 */
 function progress(
   lane: EvalLane,
   index: number,
-  cumulative: { usd: number; llm_tokens?: number; ms?: number; learning_usd?: number },
+  cumulative: { cny: number; llm_tokens?: number; ms?: number; learning_cny?: number },
   extra: Partial<EvalProgressData> = {},
 ): EvalProgressData {
   return {
@@ -59,14 +59,14 @@ function progress(
     skill_version: null,
     error: null,
     env_changes_before: [],
-    cost: { llm_tokens: 1000, llm_cached_tokens: 0, jev_input_tokens: 0, ms: 1000, usd: 0.01 },
+    cost: { llm_tokens: 1000, llm_cached_tokens: 0, jev_input_tokens: 0, ms: 1000, cny: 0.01 },
     forge: null,
     cumulative: {
-      usd: cumulative.usd,
-      llm_tokens: cumulative.llm_tokens ?? Math.round(cumulative.usd * 1_000_000),
-      ms: cumulative.ms ?? Math.round(cumulative.usd * 1_000_000),
+      cny: cumulative.cny,
+      llm_tokens: cumulative.llm_tokens ?? Math.round(cumulative.cny * 1_000_000),
+      ms: cumulative.ms ?? Math.round(cumulative.cny * 1_000_000),
       jev_input_tokens: 0,
-      learning_usd: cumulative.learning_usd ?? 0,
+      learning_cny: cumulative.learning_cny ?? 0,
       learning_llm_tokens: 0,
       learning_ms: 0,
     },
@@ -93,9 +93,9 @@ const BASE = [0.03, 0.06, 0.09, 0.12]
 
 function fullRun() {
   const script = started(new EventScript())
-  FAST.forEach((usd, i) => {
-    script.emit("eval_progress", progress("fast", i + 1, { usd }))
-    script.emit("eval_progress", progress("baseline", i + 1, { usd: BASE[i] }))
+  FAST.forEach((cny, i) => {
+    script.emit("eval_progress", progress("fast", i + 1, { cny }))
+    script.emit("eval_progress", progress("baseline", i + 1, { cny: BASE[i] }))
   })
   return script
 }
@@ -105,13 +105,13 @@ describe("后台评测：进度事件 → 累计曲线", () => {
     const state = reduceEvents(started(new EventScript()).events).eval
     expect(state.status).toBe("running")
     expect(state.run?.run_id).toBe(RUN)
-    expect(curve(state, "usd")).toEqual([])
+    expect(curve(state, "cny")).toEqual([])
     expect(statusLine(state)).toBe("运行中 · 快通道组 0/4 · 基线组 0/4")
   })
 
   it("每条进度按用例序号落到曲线上，两组按序号配对", () => {
     const state = reduceEvents(fullRun().events).eval
-    expect(curve(state, "usd")).toEqual([
+    expect(curve(state, "cny")).toEqual([
       { index: 1, fast: 0.05, baseline: 0.03 },
       { index: 2, fast: 0.07, baseline: 0.06 },
       { index: 3, fast: 0.08, baseline: 0.09 },
@@ -122,11 +122,11 @@ describe("后台评测：进度事件 → 累计曲线", () => {
 
   it("一组跑在前面时另一组的点留空", () => {
     const script = started(new EventScript())
-      .emit("eval_progress", progress("fast", 1, { usd: 0.05 }))
-      .emit("eval_progress", progress("fast", 2, { usd: 0.06 }))
-      .emit("eval_progress", progress("baseline", 1, { usd: 0.03 }))
+      .emit("eval_progress", progress("fast", 1, { cny: 0.05 }))
+      .emit("eval_progress", progress("fast", 2, { cny: 0.06 }))
+      .emit("eval_progress", progress("baseline", 1, { cny: 0.03 }))
     const state = reduceEvents(script.events).eval
-    expect(curve(state, "usd")).toEqual([
+    expect(curve(state, "cny")).toEqual([
       { index: 1, fast: 0.05, baseline: 0.03 },
       { index: 2, fast: 0.06, baseline: null },
     ])
@@ -135,9 +135,9 @@ describe("后台评测：进度事件 → 累计曲线", () => {
 
   it("别的运行的进度和重复的进度不改变曲线", () => {
     const script = started(new EventScript())
-      .emit("eval_progress", progress("fast", 1, { usd: 0.05 }))
-      .emit("eval_progress", progress("fast", 1, { usd: 0.05 }))
-      .emit("eval_progress", { ...progress("baseline", 1, { usd: 0.03 }), run_id: "other" })
+      .emit("eval_progress", progress("fast", 1, { cny: 0.05 }))
+      .emit("eval_progress", progress("fast", 1, { cny: 0.05 }))
+      .emit("eval_progress", { ...progress("baseline", 1, { cny: 0.03 }), run_id: "other" })
       .emit("eval_finished", { run_id: "other", status: "failed", error: "x", summary: null })
     const state = reduceEvents(script.events).eval
     expect(state.status).toBe("running")
@@ -158,17 +158,17 @@ describe("后台评测：进度事件 → 累计曲线", () => {
 describe("后台评测：回本点", () => {
   it("快通道组累计成本首次低于基线组的那一条是回本点", () => {
     const state = reduceEvents(fullRun().events).eval
-    const point = breakEven(state, "usd")
+    const point = breakEven(state, "cny")
     expect(point).toEqual({ index: 3, staysBelow: true, paired: 4, total: 4, final: false })
     expect(breakEvenText(point)).toMatchObject({ reached: true, headline: "第 3 条回本" })
   })
 
   it("只比较两组都完成的序号：基线组还没做到时不提前判回本", () => {
     const script = started(new EventScript())
-      .emit("eval_progress", progress("fast", 1, { usd: 0.05 }))
-      .emit("eval_progress", progress("baseline", 1, { usd: 0.03 }))
-      .emit("eval_progress", progress("fast", 2, { usd: 0.051 }))
-    const point = breakEven(reduceEvents(script.events).eval, "usd")
+      .emit("eval_progress", progress("fast", 1, { cny: 0.05 }))
+      .emit("eval_progress", progress("baseline", 1, { cny: 0.03 }))
+      .emit("eval_progress", progress("fast", 2, { cny: 0.051 }))
+    const point = breakEven(reduceEvents(script.events).eval, "cny")
     expect(point.index).toBeNull()
     expect(point.paired).toBe(1)
     expect(breakEvenText(point)).toEqual({
@@ -180,18 +180,18 @@ describe("后台评测：回本点", () => {
 
   it("一条都没配对时提示等两组完成第 1 条", () => {
     const state = reduceEvents(started(new EventScript()).events).eval
-    expect(breakEvenText(breakEven(state, "usd")).detail).toBe("两组都完成第 1 条后开始对比。")
+    expect(breakEvenText(breakEven(state, "cny")).detail).toBe("两组都完成第 1 条后开始对比。")
   })
 
   it("跑完仍没回本：如实说学习成本还没追回", () => {
     const script = started(new EventScript(), RUN, 2)
-      .emit("eval_progress", progress("fast", 1, { usd: 0.05, learning_usd: 0.04 }))
-      .emit("eval_progress", progress("baseline", 1, { usd: 0.01 }))
-      .emit("eval_progress", progress("fast", 2, { usd: 0.051 }))
-      .emit("eval_progress", progress("baseline", 2, { usd: 0.02 }))
+      .emit("eval_progress", progress("fast", 1, { cny: 0.05, learning_cny: 0.04 }))
+      .emit("eval_progress", progress("baseline", 1, { cny: 0.01 }))
+      .emit("eval_progress", progress("fast", 2, { cny: 0.051 }))
+      .emit("eval_progress", progress("baseline", 2, { cny: 0.02 }))
       .emit("eval_finished", { run_id: RUN, status: "finished", error: null, summary: null })
     const state = reduceEvents(script.events).eval
-    const point = breakEven(state, "usd")
+    const point = breakEven(state, "cny")
     expect(point).toEqual({ index: null, staysBelow: null, paired: 2, total: 2, final: true })
     expect(breakEvenText(point).detail).toBe(
       "2 条内快通道组的累计成本一直高于基线组：学习花掉的成本还没有被命中省下来的追回。",
@@ -205,10 +205,10 @@ describe("后台评测：回本点", () => {
       [0.05, 0.06],
       [0.1, 0.09],
     ].forEach(([fast, base], i) => {
-      script.emit("eval_progress", progress("fast", i + 1, { usd: fast }))
-      script.emit("eval_progress", progress("baseline", i + 1, { usd: base }))
+      script.emit("eval_progress", progress("fast", i + 1, { cny: fast }))
+      script.emit("eval_progress", progress("baseline", i + 1, { cny: base }))
     })
-    const point = breakEven(reduceEvents(script.events).eval, "usd")
+    const point = breakEven(reduceEvents(script.events).eval, "cny")
     expect(point.index).toBe(2)
     expect(point.staysBelow).toBe(false)
     expect(breakEvenText(point).detail).toBe("这一条首次低于基线组，之后又回到了基线组之上。")
@@ -216,10 +216,10 @@ describe("后台评测：回本点", () => {
 
   it("按口径分别判定：金额回本不代表耗时回本", () => {
     const script = started(new EventScript(), RUN, 1)
-      .emit("eval_progress", progress("fast", 1, { usd: 0.01, ms: 90000 }))
-      .emit("eval_progress", progress("baseline", 1, { usd: 0.02, ms: 30000 }))
+      .emit("eval_progress", progress("fast", 1, { cny: 0.01, ms: 90000 }))
+      .emit("eval_progress", progress("baseline", 1, { cny: 0.02, ms: 30000 }))
     const state = reduceEvents(script.events).eval
-    expect(breakEven(state, "usd").index).toBe(1)
+    expect(breakEven(state, "cny").index).toBe(1)
     expect(breakEven(state, "ms").index).toBeNull()
   })
 })
@@ -229,16 +229,16 @@ const SUMMARY: EvalSummaryData = {
     {
       lane: "fast",
       summary: laneSummary({ cases: 4, checked: 4, passed: 4, same_kind: 3, same_kind_hits: 2, hit_rate: 2 / 3, fast_hits: 2, mismatch_rate: 0 }),
-      total: { usd: 0.09, llm_tokens: 90000, ms: 90000, jev_input_tokens: 500, learning_usd: 0.04, learning_llm_tokens: 40000, learning_ms: 60000 },
+      total: { cny: 0.09, llm_tokens: 90000, ms: 90000, jev_input_tokens: 500, learning_cny: 0.04, learning_llm_tokens: 40000, learning_ms: 60000 },
     },
     {
       lane: "baseline",
       summary: laneSummary({ cases: 4, checked: 4, passed: 3, success_rate: 0.75 }),
-      total: { usd: 0.12, llm_tokens: 120000, ms: 120000, jev_input_tokens: 0, learning_usd: 0, learning_llm_tokens: 0, learning_ms: 0 },
+      total: { cny: 0.12, llm_tokens: 120000, ms: 120000, jev_input_tokens: 0, learning_cny: 0, learning_llm_tokens: 0, learning_ms: 0 },
     },
   ],
-  break_even: { usd: 3, llm_tokens: 3, ms: 3 },
-  stays_below: { usd: true, llm_tokens: true, ms: true },
+  break_even: { cny: 3, llm_tokens: 3, ms: 3 },
+  stays_below: { cny: true, llm_tokens: true, ms: true },
   hit_latency_ratio: 0.1,
   hit_token_ratio: 0.12,
   hit_token_ratio_with_jev: 0.13,
@@ -260,7 +260,10 @@ describe("后台评测：汇总表与读回的运行", () => {
     expect(rows.trap_rejection_rate.verdict).toBe("—")
     expect(rows.success_rate).toMatchObject({ fast: "100.0%（4/4）", baseline: "75.0%（3/4）" })
     expect(rows.hit_token_ratio.fast).toBe("12.0%")
-    expect(rows.total_usd).toMatchObject({ fast: "$0.0900（$0.0400）", baseline: "$0.1200（$0.0000）" })
+    expect(rows.total_cny).toMatchObject({ fast: "¥0.0900（¥0.0400）", baseline: "¥0.1200（¥0）" })
+    expect(rows.mean_cny).toMatchObject({ title: "单次成本：平均费用（元）", fast: "¥0.0100" })
+    expect(AXIS_LABELS.cny).toBe("估算费用（元）")
+    expect(formatTick("cny", 0.25)).toBe("¥0.25")
   })
 
   it("运行中汇总取最新一条进度，目标一栏显示运行中", () => {
@@ -282,7 +285,7 @@ describe("后台评测：汇总表与读回的运行", () => {
       summary: SUMMARY,
     })
     expect(loaded).toEqual(live)
-    expect(breakEven(loaded, "usd").final).toBe(true)
+    expect(breakEven(loaded, "cny").final).toBe(true)
     expect(caseRows(loaded).map((r) => [r.index, r.fast?.path, r.baseline?.path])).toEqual([
       [1, "从头想一遍", "从头想一遍"],
       [2, "凭经验直接办", "从头想一遍"],
@@ -293,12 +296,12 @@ describe("后台评测：汇总表与读回的运行", () => {
 
   it("中途失败时状态与错误如实显示", () => {
     const script = started(new EventScript())
-      .emit("eval_progress", progress("fast", 1, { usd: 0.05 }))
+      .emit("eval_progress", progress("fast", 1, { cny: 0.05 }))
       .emit("eval_finished", { run_id: RUN, status: "failed", error: "RuntimeError: boom", summary: null })
     const state = reduceEvents(script.events).eval
     expect(state.status).toBe("failed")
     expect(state.error).toBe("RuntimeError: boom")
     expect(statusLine(state)).toBe("中途失败 · 快通道组 1/4 · 基线组 0/4")
-    expect(breakEven(state, "usd").final).toBe(true)
+    expect(breakEven(state, "cny").final).toBe(true)
   })
 })

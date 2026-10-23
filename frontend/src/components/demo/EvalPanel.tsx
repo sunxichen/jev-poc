@@ -174,7 +174,7 @@ const RUN_STATUS: Record<string, string> = {
   incomplete: "没有跑完",
 }
 
-const BREAK_EVEN_AXES: Axis[] = ["usd", "llm_tokens", "ms"]
+const BREAK_EVEN_AXES: Axis[] = ["cny", "llm_tokens", "ms"]
 
 function BreakEvenRow({ state }: { state: EvalState }) {
   return (

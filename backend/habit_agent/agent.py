@@ -24,6 +24,7 @@ from habit_agent.forge import ForgeReport, SkillFailure, SkillForge
 from habit_agent.library import SkillLibrary
 from habit_agent.llm import LLMClient
 from habit_agent.metering import Clock, Meter, PerRequestCost, default_clock, elapsed_ms
+from habit_agent.pricing import DEFAULT_PRICING, Pricing, cost_payload
 from habit_agent.pruning import ContextArchive, ContextPruner
 from habit_agent.rules import parse_request
 from habit_agent.scenarios import CheckResult, Outcome, ScenarioSet
@@ -77,7 +78,10 @@ class HabitAgent:
         today: Callable[[], date] = date.today,
         now: WallClock = utc_now,
         executor: SkillExecutor | None = None,
+        pricing: Pricing = DEFAULT_PRICING,
     ):
+        """`pricing`：给 `metrics_updated` / `forge_finished` 的 cost 估算人民币金额，与评测报告
+        同口径（请求内按慢通道模型计价，技能工坊按 forge 模型计价）。"""
         self._scenarios = scenarios
         self._library = library
         self._traces = traces
@@ -85,6 +89,8 @@ class HabitAgent:
         self._decisions = decisions
         self._clock = clock
         self._today = today
+        self._pricing = pricing
+        self._agent_model = config.models.agent.name
         executor = executor or SkillExecutor(
             timeout_seconds=config.script_timeout_seconds, clock=clock
         )
@@ -115,6 +121,7 @@ class HabitAgent:
             max_retries=config.forge_max_retries,
             clock=clock,
             now=now,
+            pricing=pricing,
         )
         self._fast_path_enabled = config.fast_path_enabled
         self._forge_enabled = config.forge_enabled
@@ -276,7 +283,7 @@ class HabitAgent:
             {
                 "path": path,
                 "fallback_reason": reason,
-                "cost": cost.to_dict(),
+                "cost": cost_payload(cost, self._pricing, self._agent_model),
                 "skill_usage": usage,
                 "check": {"verdict": check.verdict, "reasons": list(check.reasons)}
                 if check is not None

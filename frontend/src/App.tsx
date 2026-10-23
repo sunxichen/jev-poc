@@ -12,7 +12,7 @@ import { useEval } from "@/hooks/useEval"
 import { useScript } from "@/hooks/useScript"
 import { useViewportFitsRem } from "@/hooks/useViewportFitsRem"
 import { submitRequest } from "@/lib/api"
-import { currentRequest } from "@/lib/demo-view"
+import { currentRequest, sessionCost } from "@/lib/demo-view"
 import { laneDone } from "@/lib/eval-view"
 import { cn } from "@/lib/utils"
 import { verdict } from "@/lib/verdict"
@@ -43,6 +43,7 @@ export default function App() {
           onToggleFastPath={() => void controls.toggleFastPath()}
           pruning={controls.switches?.pruning ?? null}
           onTogglePruning={() => void controls.togglePruning()}
+          cost={sessionCost(state)}
         />
         <ConclusionBar conclusion={verdict(state)} />
         <nav className="flex items-center gap-1 border-b border-line px-5 py-1.5 text-small">

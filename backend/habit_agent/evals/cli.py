@@ -47,6 +47,7 @@ from habit_agent.evals.runner import (
 )
 from habit_agent.llm import LLMError
 from habit_agent.llm.deepseek import DeepSeekClient
+from habit_agent.pricing import format_cny
 from habit_agent.scenarios import ScenarioSet
 from habit_agent.scenarios.registry import REGISTERED
 from habit_agent.settings import REPO_ROOT, Settings
@@ -117,7 +118,7 @@ def run_eval_command(args: argparse.Namespace, parser: argparse.ArgumentParser) 
     if args.eval_command == "run":
         return _run(args, settings)
     run = EvalRun.load(args.run_dir)
-    json_path, md_path = write_report(run, args.run_dir)
+    json_path, md_path = write_report(run, args.run_dir, settings.pricing())
     print(f"报告：{md_path}\n数据：{json_path}")
     return 0
 
@@ -221,8 +222,9 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
     finally:
         for closer in closers:
             closer()
-    json_path, md_path = write_report(run, out)
-    _print_summary(build_report(run))
+    pricing = settings.pricing()
+    json_path, md_path = write_report(run, out, pricing)
+    _print_summary(build_report(run, pricing))
     print(f"\n报告：{md_path}\n数据：{json_path}")
     return 0
 
@@ -262,7 +264,7 @@ def _print_summary(report: dict[str, Any]) -> None:
             f" · 命中率 {_pct(s['hit_rate'])} · 误匹配率 {_pct(s['mismatch_rate'])}"
             f" · 回退率 {_pct(s['fallback_rate'])} · 陷阱拒绝率 {_pct(s['trap_rejection_rate'])}"
             f" · 反问 {s['clarifications']}（多余 {s['superfluous_clarifications']}）"
-            f" · 总账 {total['llm_tokens']} token / {total['ms']} ms / ${total['usd']:.4f}"
+            f" · 总账 {total['llm_tokens']} token / {total['ms']} ms / {format_cny(total['cny'])}"
         )
     for repeat in report["repeats"]:
         comparison = repeat["comparison"]

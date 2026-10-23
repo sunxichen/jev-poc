@@ -92,7 +92,14 @@ export interface ContextPrunedData {
   forced_lines: number
 }
 
-/** 单次成本（`PerRequestCost.to_dict()`）。 */
+/** 按单价表估算的费用（元）：大模型、Jev 与合计。DeepSeek 不返回金额，这里是按 token 估算的。 */
+export interface CostCnyData {
+  llm: number
+  jev: number
+  total: number
+}
+
+/** 一次计量（`PerRequestCost.to_dict()`）加估算费用 `cny`。请求的单次成本按慢通道模型计价， 技能工坊（`forge_finished`）按 forge 模型计价，与评测报告同一个计价函数。 */
 export interface CostData {
   llm_calls: number
   llm_tokens: TokenUsageData
@@ -105,6 +112,7 @@ export interface CostData {
   jev_ms: number
   clarifications: number
   superfluous_clarifications: number
+  cny: CostCnyData
 }
 
 /** 一个决策问题的判定。`probs`：choice 为各选项概率，noul 为 {"yes": p}。 `degraded` 为真表示主决策后端不可用、这次判定由降级后端（大模型模拟打分）给出。 */
@@ -166,20 +174,20 @@ export interface EnvChangedData {
   changed: boolean
 }
 
-/** 按三个口径分别给出的回本点（用例序号，未回本为空）。 */
+/** 按三个口径分别给出的回本点（用例序号，未回本为空）：费用（元）、大模型 token、耗时。 */
 export interface EvalAxesData {
-  usd: number | null
+  cny: number | null
   llm_tokens: number | null
   ms: number | null
 }
 
-/** 一条用例的单次成本（DESIGN 16，不含技能工坊）：大模型 token = 输入 + 输出，缓存命中 部分单列；Jev 按输入 token 单列；`usd` 按单价表估算。 */
+/** 一条用例的单次成本（DESIGN 16，不含技能工坊）：大模型 token = 输入 + 输出，缓存命中 部分单列；Jev 按输入 token 单列；`cny` 是按单价表估算的费用（元）。 */
 export interface EvalCaseCostData {
   llm_tokens: number
   llm_cached_tokens: number
   jev_input_tokens: number
   ms: number
-  usd: number
+  cny: number
 }
 
 /** 评测集里的一次环境变化：在第 `before` 条用例之前执行（两组同一位置）。 */
@@ -207,7 +215,7 @@ export interface EvalForgeData {
   llm_tokens: number
   jev_input_tokens: number
   ms: number
-  usd: number
+  cny: number
 }
 
 export interface EvalLaneReportData {
@@ -216,7 +224,7 @@ export interface EvalLaneReportData {
   total: EvalTotalsData
 }
 
-/** 一组到目前为止的汇总指标，口径同 report.json 的 summary（定义见报告的 definitions）。 分母为 0 时比率为空。`mean_*` 是单次成本的平均值。 */
+/** 一组到目前为止的汇总指标，口径同 report.json 的 summary（定义见报告的 definitions）。 分母为 0 时比率为空。`mean_*` 是单次成本的平均值（`mean_cny` 单位元）。 */
 export interface EvalLaneSummaryData {
   cases: number
   checked: number
@@ -236,7 +244,7 @@ export interface EvalLaneSummaryData {
   trap_rejection_rate: number | null
   mean_llm_tokens: number | null
   mean_ms: number | null
-  mean_usd: number | null
+  mean_cny: number | null
   forge_runs: number
 }
 
@@ -278,7 +286,7 @@ export interface EvalStartedData {
 
 /** 回本之后是否一直低于基线（未回本为空）。 */
 export interface EvalStaysBelowData {
-  usd: boolean | null
+  cny: boolean | null
   llm_tokens: boolean | null
   ms: boolean | null
 }
@@ -304,13 +312,13 @@ export interface EvalTargetData {
   met: boolean | null
 }
 
-/** 一组的累计总账（DESIGN 16：慢通道 + 快通道 + 技能工坊 + 决策后端）。`usd` / `llm_tokens` / `ms` 与 report.json 逐条明细的 `cumulative` 同口径（含学习），回本点按它们比较； `learning_*` 是其中技能工坊的部分；`jev_input_tokens` 是请求内与学习的 Jev 输入 token 之和。 */
+/** 一组的累计总账（DESIGN 16：慢通道 + 快通道 + 技能工坊 + 决策后端）。 `cny`（元）/ `llm_tokens` / `ms` 与 report.json 逐条明细的 `cumulative` 同口径（含学习）， 回本点按它们比较； `learning_*` 是其中技能工坊的部分；`jev_input_tokens` 是请求内与学习的 Jev 输入 token 之和。 */
 export interface EvalTotalsData {
-  usd: number
+  cny: number
   llm_tokens: number
   ms: number
   jev_input_tokens: number
-  learning_usd: number
+  learning_cny: number
   learning_llm_tokens: number
   learning_ms: number
 }

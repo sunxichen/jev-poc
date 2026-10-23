@@ -6,7 +6,7 @@ HabitAgent、技能库、技能工坊、执行器、S1 场景、检查器、账�
 
 手算口径（Fake 的固定值）：慢通道每步 1000 输入 / 50 输出 token、100 ms，冷启动 6 步；
 技能工坊每次 6000 / 1800 token、20000 ms；Jev 每次 300 输入 token、250 ms。单价用测试
-自己的表：两个模型都是输入 100、输出 200（美元 / 百万 token），Jev 输入 10。
+自己的表：两个模型都是输入 100、输出 200（元 / 百万 token），Jev 输入 5 美元按汇率 2 换成 10 元。
 """
 
 from __future__ import annotations
@@ -61,7 +61,8 @@ PRICING = Pricing(
         "deepseek-flash": ModelPrice(input_per_m=100, cached_input_per_m=10, output_per_m=200),
         "deepseek-v4-pro": ModelPrice(input_per_m=100, cached_input_per_m=10, output_per_m=200),
     },
-    jev_input_per_m=10,
+    jev_input_usd_per_m=5,
+    usd_cny_rate=2,
     source="测试单价",
 )
 
@@ -322,14 +323,14 @@ def test_summary_metrics_match_hand_computed_values(
     )
     assert (total["request_ms"], total["forge_ms"], total["ms"]) == (5800, 40250, 46050)
     # 金额：6 步慢通道 0.66；1 步 0.11；每次 Jev 0.003；每次学习 0.96
-    assert total["request_usd"] == pytest.approx(0.66 + 0.11 + 0.666 + 0.003 + 0.009 * 5)
-    assert total["forge_usd"] == pytest.approx(0.963 + 0.96)
-    assert total["usd"] == pytest.approx(3.407)
+    assert total["request_cny"] == pytest.approx(0.66 + 0.11 + 0.666 + 0.003 + 0.009 * 5)
+    assert total["forge_cny"] == pytest.approx(0.963 + 0.96)
+    assert total["cny"] == pytest.approx(3.407)
     assert total["forge_outcomes"] == {"admitted": 1, "upgraded": 1}
     # 基线组：6 条 6 步慢通道 + 2 条 1 步
     assert baseline["total"]["llm_tokens"] == 6300 * 6 + 1050 * 2
     assert baseline["total"]["ms"] == 600 * 6 + 100 * 2
-    assert baseline["total"]["usd"] == pytest.approx(0.66 * 6 + 0.11 * 2)
+    assert baseline["total"]["cny"] == pytest.approx(0.66 * 6 + 0.11 * 2)
 
 
 def test_break_even_and_hit_ratios_match_hand_computed_values(
@@ -341,14 +342,14 @@ def test_break_even_and_hit_ratios_match_hand_computed_values(
 
     # 累计金额：快通道组 1.623 1.632 1.745 1.754 3.380 3.389 3.398 3.407
     #           基线组   0.66  1.32  1.43  1.54  2.20  2.86  3.52  4.18 → 第 7 条首次更低
-    fast_usd = [point["fast"]["usd"] for point in comparison["curve"]]
-    base_usd = [point["baseline"]["usd"] for point in comparison["curve"]]
-    assert fast_usd == pytest.approx([1.623, 1.632, 1.745, 1.754, 3.380, 3.389, 3.398, 3.407])
-    assert base_usd == pytest.approx([0.66, 1.32, 1.43, 1.54, 2.20, 2.86, 3.52, 4.18])
+    fast_cny = [point["fast"]["cny"] for point in comparison["curve"]]
+    base_cny = [point["baseline"]["cny"] for point in comparison["curve"]]
+    assert fast_cny == pytest.approx([1.623, 1.632, 1.745, 1.754, 3.380, 3.389, 3.398, 3.407])
+    assert base_cny == pytest.approx([0.66, 1.32, 1.43, 1.54, 2.20, 2.86, 3.52, 4.18])
     # 累计 token：快 14100 14100 15150 15150 29250 …；基线 6300 12600 13650 14700 21000 27300
     # 33600 39900 → 第 7 条；耗时：学习的 40 秒在 8 条内追不回来
-    assert comparison["break_even"] == {"usd": 7, "llm_tokens": 7, "ms": None}
-    assert comparison["stays_below"] == {"usd": True, "llm_tokens": True, "ms": None}
+    assert comparison["break_even"] == {"cny": 7, "llm_tokens": 7, "ms": None}
+    assert comparison["stays_below"] == {"cny": True, "llm_tokens": True, "ms": None}
     # 命中 #2 #4 #6 #7 #8：快通道各 750 ms、0 大模型 token、900 Jev token；
     # 基线同批用例耗时 600 100 600 600 600、token 6300 1050 6300 6300 6300
     assert comparison["hit_cases"] == [2, 4, 6, 7, 8]

@@ -65,6 +65,18 @@ export function formatPercent(ratio: number): string {
   return `${Math.round(ratio * 100)}%`
 }
 
+/**
+ * 费用（元）：金额很小（一条慢通道请求约 0.02 元，一次 Jev 调用不到 0.001 元），不足 1 元保留
+ * 4 位小数，更小的取 2 位有效数字，不会显示成 ¥0.00。与后端 `pricing.format_cny` 同一规则。
+ */
+export function formatCny(value: number): string {
+  if (value === 0) return "¥0"
+  const abs = Math.abs(value)
+  if (abs >= 1) return `¥${value.toFixed(2)}`
+  if (abs >= 0.0001) return `¥${value.toFixed(4)}`
+  return `¥${value.toFixed(Math.ceil(-Math.log10(abs)) + 1)}`
+}
+
 export function formatSpeedup(ratio: number): string {
   return ratio >= 10 ? `${Math.round(ratio)}` : ratio.toFixed(1)
 }
@@ -237,10 +249,12 @@ export function slowClarification(request: RequestView, question: unknown): Clar
 // ---------------------------------------------------------------- 计量与结论
 
 export type Savings = {
-  fast: { ms: number; tokens: number }
-  slow: { ms: number; tokens: number }
+  fast: { ms: number; tokens: number; cny: number }
+  slow: { ms: number; tokens: number; cny: number }
   tokenSaved: number
   timeSaved: number
+  /** 对照的费用为 0 时（不该发生，费用来自后端单价表）为 null。 */
+  cnySaved: number | null
   speedup: number
 }
 
@@ -249,19 +263,21 @@ export function savings(request: RequestView, reference: Reference | null): Savi
   if (request.path !== "fast_hit" || !reference?.comparable || !request.cost) return null
   const metered = reference.request.cost
   if (!metered) return null
-  const slow = { ms: metered.total_ms, tokens: totalTokens(metered) }
-  const fast = { ms: request.cost.total_ms, tokens: totalTokens(request.cost) }
+  const slow = { ms: metered.total_ms, tokens: totalTokens(metered), cny: metered.cny.total }
+  const fast = { ms: request.cost.total_ms, tokens: totalTokens(request.cost), cny: request.cost.cny.total }
   if (slow.tokens <= 0 || slow.ms <= 0 || fast.ms <= 0) return null
   return {
     fast,
     slow,
     tokenSaved: 1 - fast.tokens / slow.tokens,
     timeSaved: 1 - fast.ms / slow.ms,
+    cnySaved: slow.cny > 0 ? 1 - fast.cny / slow.cny : null,
     speedup: slow.ms / fast.ms,
   }
 }
 
-export type MeterCard = { label: string; value: string; sub: string }
+/** `wide`：独占一行（费用卡片放在最前面）。 */
+export type MeterCard = { label: string; value: string; sub: string; wide?: boolean }
 
 export function meterCards(request: RequestView): MeterCard[] | null {
   const cost = request.cost
@@ -274,6 +290,12 @@ export function meterCards(request: RequestView): MeterCard[] | null {
         ? "补参数"
         : `从头想 ${request.slow.length} 轮`
   return [
+    {
+      label: "费用",
+      value: formatCny(cost.cny.total),
+      sub: `大模型 ${formatCny(cost.cny.llm)} · Jev ${formatCny(cost.cny.jev)}`,
+      wide: true,
+    },
     {
       label: "token",
       value: formatTokens(totalTokens(cost)),
@@ -291,6 +313,19 @@ export function meterCards(request: RequestView): MeterCard[] | null {
       sub: cost.jev_calls > 0 ? "认出 / 填参 / 核对" : "没用到",
     },
   ]
+}
+
+/** 本场演示的累计费用（元）：全部请求的单次成本 + 技能工坊的学习；重置演示后清零。 */
+export type SessionCost = { requests: number; learning: number; total: number }
+
+export function sessionCost(state: DemoState): SessionCost {
+  let requests = 0
+  let learning = 0
+  for (const request of state.requests) {
+    requests += request.cost?.cny.total ?? 0
+    learning += request.forge?.learnCny ?? 0
+  }
+  return { requests, learning, total: requests + learning }
 }
 
 /** 一次工具输出被入口裁剪改动后的简述，挂在慢通道那次工具调用下面。 */

@@ -7,22 +7,18 @@
  */
 
 import type { EvalLaneSummaryData, EvalProgressData, EvalTotalsData } from "@/lib/events.generated"
-import { FALLBACK_LABELS } from "@/lib/demo-view"
+import { FALLBACK_LABELS, formatCny } from "@/lib/demo-view"
 import { EVAL_LANES, type EvalLane, type EvalState } from "@/lib/eval-state"
 
-export type Axis = "usd" | "llm_tokens" | "ms"
+export type Axis = "cny" | "llm_tokens" | "ms"
 
 export const AXIS_LABELS: Record<Axis, string> = {
-  usd: "估算金额",
+  cny: "估算费用（元）",
   llm_tokens: "大模型 token",
   ms: "耗时",
 }
 
 // ---------------------------------------------------------------- 数字
-
-export function formatUsd(value: number): string {
-  return `$${value.toFixed(value >= 1 ? 2 : 4)}`
-}
 
 export function formatCount(value: number): string {
   return Math.round(value).toLocaleString("en-US")
@@ -34,14 +30,14 @@ export function formatDuration(ms: number): string {
 }
 
 export function formatAxis(axis: Axis, value: number): string {
-  if (axis === "usd") return formatUsd(value)
+  if (axis === "cny") return formatCny(value)
   if (axis === "ms") return formatDuration(value)
   return formatCount(value)
 }
 
 /** 坐标轴刻度：短一些。 */
 export function formatTick(axis: Axis, value: number): string {
-  if (axis === "usd") return `$${value < 1 ? value.toFixed(2) : value.toFixed(1)}`
+  if (axis === "cny") return value === 0 ? "¥0" : `¥${value < 1 ? value.toFixed(2) : value.toFixed(1)}`
   if (axis === "ms") return value >= 60_000 ? `${Math.round(value / 60_000)}m` : `${Math.round(value / 1000)}s`
   return value >= 1000 ? `${Math.round(value / 1000)}k` : String(Math.round(value))
 }
@@ -218,11 +214,11 @@ export function summaryRows(state: EvalState): SummaryRow[] {
     row("hit_latency_ratio", summary ? pct(summary.hit_latency_ratio) : afterRun, "—"),
     row("hit_token_ratio", summary ? pct(summary.hit_token_ratio) : afterRun, "—"),
     {
-      key: "mean_usd",
-      title: "单次成本：平均金额",
+      key: "mean_cny",
+      title: "单次成本：平均费用（元）",
       target: null,
-      fast: ratio(fast, (s) => (s.mean_usd === null ? "—" : formatUsd(s.mean_usd))),
-      baseline: ratio(base, (s) => (s.mean_usd === null ? "—" : formatUsd(s.mean_usd))),
+      fast: ratio(fast, (s) => (s.mean_cny === null ? "—" : formatCny(s.mean_cny))),
+      baseline: ratio(base, (s) => (s.mean_cny === null ? "—" : formatCny(s.mean_cny))),
       verdict: null,
     },
     {
@@ -242,11 +238,11 @@ export function summaryRows(state: EvalState): SummaryRow[] {
       verdict: null,
     },
     {
-      key: "total_usd",
-      title: "总账：金额（其中学习）",
+      key: "total_cny",
+      title: "总账：费用（元，其中学习）",
       target: null,
-      fast: fastTotal ? `${formatUsd(fastTotal.usd)}（${formatUsd(fastTotal.learning_usd)}）` : "—",
-      baseline: baseTotal ? `${formatUsd(baseTotal.usd)}（${formatUsd(baseTotal.learning_usd)}）` : "—",
+      fast: fastTotal ? `${formatCny(fastTotal.cny)}（${formatCny(fastTotal.learning_cny)}）` : "—",
+      baseline: baseTotal ? `${formatCny(baseTotal.cny)}（${formatCny(baseTotal.learning_cny)}）` : "—",
       verdict: null,
     },
     {
@@ -309,7 +305,7 @@ function cell(item: EvalProgressData | undefined): CaseCell | null {
 }
 
 export function caseRows(state: EvalState): CaseRow[] {
-  const indexes = curve(state, "usd").map((p) => p.index)
+  const indexes = curve(state, "cny").map((p) => p.index)
   return indexes.map((index) => {
     const fast = state.progress.fast.find((p) => p.index === index)
     const base = state.progress.baseline.find((p) => p.index === index)

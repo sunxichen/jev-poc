@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from habit_agent.llm.base import ModelConfig
+from habit_agent.pricing import DEFAULT_USD_CNY_RATE, Pricing, default_pricing
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -75,6 +76,8 @@ class Settings(BaseSettings):
 
     agent: AgentConfig = AgentConfig()
     runtime_dir: Path = REPO_ROOT / "runtime"
+    usd_cny_rate: float = DEFAULT_USD_CNY_RATE
+    """美元兑人民币汇率，用于把 Jev 的美元单价换成人民币（见 pricing）。"""
 
     # 演示服务
     heartbeat_interval_seconds: float = 1.0
@@ -82,3 +85,7 @@ class Settings(BaseSettings):
     """演示剧本；为空时用内置的 habit_agent/demo_script.yaml。"""
     clarification_timeout_seconds: float = 600.0
     """反问时等演示者回答的最长时间，超时按拿不到回答处理。"""
+
+    def pricing(self) -> Pricing:
+        """按配置的汇率得到单价表；演示请求、技能工坊和评测都用它计价。"""
+        return default_pricing(self.usd_cny_rate)

@@ -154,6 +154,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         events=events,
         decisions=decisions,
         config=settings.agent,
+        pricing=settings.pricing(),
     )
     results: list[RequestResult] = []
     try:

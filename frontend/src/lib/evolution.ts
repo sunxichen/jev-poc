@@ -13,7 +13,7 @@ import type {
   HabitEvent,
   SkillAdmittedData,
 } from "@/lib/events.generated"
-import { formatPercent, formatSeconds, formatTokens, totalTokens } from "@/lib/demo-view"
+import { formatCny, formatPercent, formatSeconds, formatTokens, totalTokens } from "@/lib/demo-view"
 
 export type ForgeOperation = ForgeFinishedData["operation"]
 
@@ -75,6 +75,8 @@ export type ForgeRun = {
   attempts: number | null
   learnMs: number | null
   learnTokens: number | null
+  /** 学习的费用（元，后端按 forge 模型估算）。 */
+  learnCny: number | null
 }
 
 export type EvolutionState = {
@@ -104,6 +106,7 @@ export function reduceEvolution(state: EvolutionState, event: HabitEvent): Evolu
         attempts: null,
         learnMs: null,
         learnTokens: null,
+        learnCny: null,
       }
       return { ...state, runs: [...state.runs, run] }
     }
@@ -191,6 +194,7 @@ export function reduceEvolution(state: EvolutionState, event: HabitEvent): Evolu
         attempts: data.attempts,
         learnMs: data.cost.total_ms,
         learnTokens: totalTokens(data.cost),
+        learnCny: data.cost.cny.total,
       }))
     }
     case "demo_reset":
@@ -198,6 +202,13 @@ export function reduceEvolution(state: EvolutionState, event: HabitEvent): Evolu
     default:
       return state
   }
+}
+
+/** 学完后的学习成本：耗时、token、费用（不计入单次成本，计入本场累计）。还没学完时为空。 */
+export function learnSentence(run: ForgeRun): string | null {
+  if (run.status !== "done" || run.learnMs === null) return null
+  const cny = run.learnCny !== null ? `、${formatCny(run.learnCny)}` : ""
+  return `学习用了 ${formatSeconds(run.learnMs)}、${formatTokens(run.learnTokens ?? 0)} token${cny}（不计入单次成本）`
 }
 
 const FORGE_DECISIONS: Record<string, string> = { D5: "值得学", D6: "新建 / 合并 / 丢弃" }

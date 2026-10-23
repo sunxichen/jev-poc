@@ -128,6 +128,8 @@ export type ForgeView = {
   skill: { name: string; version: number } | null
   mergeTarget: string | null
   learnMs: number | null
+  /** 学习的费用（元，后端按 forge 模型估算），学完才有。 */
+  learnCny: number | null
 }
 
 export type RequestView = {
@@ -471,6 +473,7 @@ function applyEvent(state: DemoState, event: HabitEvent): DemoState {
           skill: event.data.skill ? { name: event.data.skill, version: -1 } : null,
           mergeTarget: null,
           learnMs: null,
+          learnCny: null,
         },
       }))
     case "forge_step":
@@ -496,6 +499,7 @@ function applyEvent(state: DemoState, event: HabitEvent): DemoState {
         skill: event.data.skill ? { name: event.data.skill, version: event.data.version ?? -1 } : forge.skill,
         mergeTarget: event.data.merge_target,
         learnMs: event.data.cost.total_ms,
+        learnCny: event.data.cost.cny.total,
       }))
     case "env_changed":
       return { ...state, envChanges: [...state.envChanges, toEnvChange(event.data, state.requests.length)] }

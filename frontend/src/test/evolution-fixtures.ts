@@ -92,7 +92,7 @@ export function distill(script: EventScript, id: string, { replayFailsFirst = fa
       previous_version: null,
       merge_target: null,
       attempts,
-      cost: cost({ llm_calls: attempts, llm_in: 2300, llm_out: 10700, total_ms: 150000, jev_calls: 1, jev_input_tokens: 380, jev_ms: 500 }),
+      cost: cost({ llm_calls: attempts, llm_in: 2300, llm_out: 10700, total_ms: 150000, jev_calls: 1, jev_input_tokens: 380, jev_ms: 500, cny_llm: 0.3096, cny_jev: 0.000107 }),
     })
     .busy(null, id)
   return script

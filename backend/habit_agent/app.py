@@ -182,6 +182,7 @@ def create_app(
         sets_dir=EVAL_SETS_DIR,
         runs_dir=settings.runtime_dir / EVALS_DIR,
         publish=demo.publish,
+        pricing=settings.pricing(),
     )
     background = evals
 

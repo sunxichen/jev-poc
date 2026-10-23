@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from habit_agent.evals.eval_set import EvalSet
-from habit_agent.evals.pricing import DEFAULT_PRICING, Pricing
 from habit_agent.evals.runner import LANE_TITLES, CaseResult, EvalRun
+from habit_agent.pricing import DEFAULT_PRICING, Pricing, format_cny
 
 Row = dict[str, Any]
 
@@ -63,14 +63,15 @@ METRIC_DEFINITIONS: dict[str, str] = {
     ),
     "total_cost": (
         "总账 = 一组运行的全部消耗：各条单次成本之和 + 技能工坊（D5/D6 的 Jev 调用、forge 模型、"
-        "重放与回归验证的耗时）。估算金额按单价表：单次成本里的大模型 token 按慢通道模型计价，"
-        "技能工坊按 forge 模型计价，Jev 按输入 token 计价。Jev 的调用次数、输入 token 和耗时"
+        "重放与回归验证的耗时）。估算费用（元）按单价表：单次成本里的大模型 token 按慢通道模型"
+        "计价，技能工坊按 forge 模型计价，Jev 按输入 token 计价（与演示界面同一个计价函数）。"
+        "Jev 的调用次数、输入 token 和耗时"
         "各给三个数：`request_*` 只算请求内（快通道和慢通道的决策调用），`forge_*` 只算技能工坊"
         "的 D5/D6，不带前缀的是两者合计（与大模型 token、耗时的口径一致）。"
     ),
     "break_even": (
         "回本点 = 快通道组累计总账首次低于基线组累计总账时的用例序号（同一遍内按序号配对）。"
-        "分别按估算金额、大模型 token（输入 + 输出，含技能工坊）、耗时（含学习耗时）计算，"
+        "分别按估算费用（元）、大模型 token（输入 + 输出，含技能工坊）、耗时（含学习耗时）计算，"
         "并标出之后是否一直低于基线。"
     ),
     "hit_latency_ratio": (
@@ -95,7 +96,7 @@ TARGETS: tuple[tuple[str, str, str, float | None], ...] = (
 SAME_KIND = ("normal", "missing_param")
 SHOULD_NOT_HIT = ("trap", "precondition_unmet")
 FAST_PATHS = ("fast_hit", "fast_fallback")
-AXES = ("usd", "llm_tokens", "ms")
+AXES = ("cny", "llm_tokens", "ms")
 
 
 def _ratio(numerator: float, denominator: float) -> float | None:
@@ -113,20 +114,19 @@ def path_label(path: str, reason: str | None) -> str:
 def case_rows(
     results: Sequence[CaseResult], pricing: Pricing, *, agent_model: str, forge_model: str
 ) -> list[Row]:
-    """逐条明细：单次成本、学习成本、估算金额，以及到这一条为止的累计总账。"""
+    """逐条明细：单次成本、学习成本、估算费用（元），以及到这一条为止的累计总账。"""
     rows: list[Row] = []
     totals = dict.fromkeys(AXES, 0.0)
     for result in sorted(results, key=lambda r: r.index):
         cost = result.cost
         tokens = cost.llm_tokens
-        request_usd = pricing.llm(agent_model, tokens) + pricing.jev(cost.jev_input_tokens)
+        request_cny = pricing.cost(agent_model, cost)
         forge: Row | None = None
-        forge_usd = forge_tokens = forge_ms = 0
+        forge_cny = 0.0
+        forge_tokens = forge_ms = 0
         if result.forge is not None:
             learned = result.forge.cost
-            forge_usd = pricing.llm(forge_model, learned.llm_tokens) + pricing.jev(
-                learned.jev_input_tokens
-            )
+            forge_cny = pricing.cost(forge_model, learned).total
             forge_tokens = learned.llm_tokens.input_tokens + learned.llm_tokens.output_tokens
             forge_ms = learned.total_ms
             forge = {
@@ -139,7 +139,7 @@ def case_rows(
                 "jev_input_tokens": learned.jev_input_tokens,
                 "jev_ms": learned.jev_ms,
                 "ms": forge_ms,
-                "usd": forge_usd,
+                "cny": forge_cny,
             }
         llm_tokens = tokens.input_tokens + tokens.output_tokens
         row: Row = {
@@ -169,13 +169,15 @@ def case_rows(
             "ms": cost.total_ms,
             "clarifications": cost.clarifications,
             "superfluous_heuristic": cost.superfluous_clarifications,
-            "request_usd": request_usd,
+            "request_llm_cny": request_cny.llm,
+            "request_jev_cny": request_cny.jev,
+            "request_cny": request_cny.total,
             "forge": forge,
-            "total_usd": request_usd + forge_usd,
+            "total_cny": request_cny.total + forge_cny,
             "total_llm_tokens": llm_tokens + forge_tokens,
             "total_ms": cost.total_ms + forge_ms,
         }
-        totals["usd"] += row["total_usd"]
+        totals["cny"] += row["total_cny"]
         totals["llm_tokens"] += row["total_llm_tokens"]
         totals["ms"] += row["total_ms"]
         row["cumulative"] = dict(totals)
@@ -215,7 +217,7 @@ def summarize(rows: Sequence[Row], eval_set: EvalSet) -> Row:
             "count": len(group),
             "median_ms": _median([row["ms"] for row in group]),
             "median_llm_tokens": _median([row["llm_tokens"] for row in group]),
-            "mean_usd": statistics.fmean(row["request_usd"] for row in group),
+            "mean_cny": statistics.fmean(row["request_cny"] for row in group),
         }
     forge_rows = [row["forge"] for row in rows if row["forge"] is not None]
     return {
@@ -260,7 +262,7 @@ def summarize(rows: Sequence[Row], eval_set: EvalSet) -> Row:
             if rows
             else None,
             "mean_ms": statistics.fmean(row["ms"] for row in rows) if rows else None,
-            "mean_usd": statistics.fmean(row["request_usd"] for row in rows) if rows else None,
+            "mean_cny": statistics.fmean(row["request_cny"] for row in rows) if rows else None,
             "by_path": by_path,
         },
         "total": {
@@ -287,9 +289,11 @@ def summarize(rows: Sequence[Row], eval_set: EvalSet) -> Row:
             "request_ms": sum(row["ms"] for row in rows),
             "forge_ms": sum(forge["ms"] for forge in forge_rows),
             "ms": sum(row["total_ms"] for row in rows),
-            "request_usd": sum(row["request_usd"] for row in rows),
-            "forge_usd": sum(forge["usd"] for forge in forge_rows),
-            "usd": sum(row["total_usd"] for row in rows),
+            "request_llm_cny": sum(row["request_llm_cny"] for row in rows),
+            "request_jev_cny": sum(row["request_jev_cny"] for row in rows),
+            "request_cny": sum(row["request_cny"] for row in rows),
+            "forge_cny": sum(forge["cny"] for forge in forge_rows),
+            "cny": sum(row["total_cny"] for row in rows),
             "forge_runs": len(forge_rows),
             "forge_outcomes": dict(Counter(forge["outcome"] for forge in forge_rows)),
         },
@@ -440,8 +444,8 @@ def _num(value: float | None, digits: int = 0) -> str:
     return f"{value:,.{digits}f}"
 
 
-def _usd(value: float | None) -> str:
-    return "—" if value is None else f"${value:.4f}"
+def _cny(value: float | None) -> str:
+    return format_cny(value)
 
 
 def _met(value: bool | None) -> str:
@@ -546,7 +550,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         ("大模型调用失败", lambda s: str(s["errors"])),
         ("单次成本：平均大模型 token", lambda s: _num(s["per_request"]["mean_llm_tokens"])),
         ("单次成本：平均耗时 ms", lambda s: _num(s["per_request"]["mean_ms"])),
-        ("单次成本：平均金额", lambda s: _usd(s["per_request"]["mean_usd"])),
+        ("单次成本：平均费用（元）", lambda s: _cny(s["per_request"]["mean_cny"])),
         (
             "总账：大模型 token（其中学习）",
             lambda s: f"{_num(s['total']['llm_tokens'])}（{_num(s['total']['forge_llm_tokens'])}）",
@@ -567,8 +571,8 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             lambda s: f"{_num(s['total']['ms'])}（{_num(s['total']['forge_ms'])}）",
         ),
         (
-            "总账：估算金额（其中学习）",
-            lambda s: f"{_usd(s['total']['usd'])}（{_usd(s['total']['forge_usd'])}）",
+            "总账：估算费用（元，其中学习）",
+            lambda s: f"{_cny(s['total']['cny'])}（{_cny(s['total']['forge_cny'])}）",
         ),
         ("技能工坊", lambda s: f"{s['total']['forge_runs']} 次 {s['total']['forge_outcomes']}"),
     ]
@@ -597,7 +601,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             rows.append(
                 [
                     f"r{repeat['repeat']}",
-                    be("usd"),
+                    be("cny"),
                     be("llm_tokens"),
                     be("ms"),
                     _pct(comparison["hit_latency_ratio"]),
@@ -608,7 +612,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         out += _table(
             [
                 "遍",
-                "回本点（金额）",
+                "回本点（费用）",
                 "回本点（token）",
                 "回本点（耗时）",
                 "命中耗时比",
@@ -645,10 +649,10 @@ def render_markdown(report: Mapping[str, Any]) -> str:
                     str(stats["count"]),
                     _num(stats["median_llm_tokens"]),
                     _num(stats["median_ms"]),
-                    _usd(stats["mean_usd"]),
+                    _cny(stats["mean_cny"]),
                 ]
             )
-    out += _table(["组", "路径", "条数", "中位大模型 token", "中位耗时 ms", "平均金额"], rows)
+    out += _table(["组", "路径", "条数", "中位大模型 token", "中位耗时 ms", "平均费用（元）"], rows)
     out.append("")
 
     out += ["## 逐条明细", ""]
@@ -685,7 +689,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
                     _num(row["ms"]),
                     str(row["clarifications"]),
                     learned,
-                    _usd(row["cumulative"]["usd"]),
+                    _cny(row["cumulative"]["cny"]),
                     env + row["request"],
                 ]
             )
@@ -702,7 +706,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
                 "耗时 ms",
                 "反问",
                 "学习",
-                "累计金额",
+                "累计费用（元）",
                 "请求",
             ],
             rows,

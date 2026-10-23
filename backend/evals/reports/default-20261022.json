@@ -11,8 +11,8 @@
     "superfluous_clarifications": "多余反问 = 对不缺参数的用例（用例类型不是缺参数）发起的反问数。另列 06 的启发式（回答内容已出现在请求原文里）供参考。",
     "missing_param_paths": "缺参数用例的路径分布：按\"路径（回退原因）\"计数，并列出其中发生过反问的条数，用来区分\"快通道反问后命中\"和\"D1 判为都不匹配后由慢通道处理\"。",
     "per_request_cost": "单次成本 = 一条请求自身的消耗：大模型 token（输入含缓存命中部分、输出）、Jev 输入 token、端到端耗时；不含技能工坊。",
-    "total_cost": "总账 = 一组运行的全部消耗：各条单次成本之和 + 技能工坊（D5/D6 的 Jev 调用、forge 模型、重放与回归验证的耗时）。估算金额按单价表：单次成本里的大模型 token 按慢通道模型计价，技能工坊按 forge 模型计价，Jev 按输入 token 计价。Jev 的调用次数、输入 token 和耗时各给三个数：`request_*` 只算请求内（快通道和慢通道的决策调用），`forge_*` 只算技能工坊的 D5/D6，不带前缀的是两者合计（与大模型 token、耗时的口径一致）。",
-    "break_even": "回本点 = 快通道组累计总账首次低于基线组累计总账时的用例序号（同一遍内按序号配对）。分别按估算金额、大模型 token（输入 + 输出，含技能工坊）、耗时（含学习耗时）计算，并标出之后是否一直低于基线。",
+    "total_cost": "总账 = 一组运行的全部消耗：各条单次成本之和 + 技能工坊（D5/D6 的 Jev 调用、forge 模型、重放与回归验证的耗时）。估算费用（元）按单价表：单次成本里的大模型 token 按慢通道模型计价，技能工坊按 forge 模型计价，Jev 按输入 token 计价（与演示界面同一个计价函数）。Jev 的调用次数、输入 token 和耗时各给三个数：`request_*` 只算请求内（快通道和慢通道的决策调用），`forge_*` 只算技能工坊的 D5/D6，不带前缀的是两者合计（与大模型 token、耗时的口径一致）。",
+    "break_even": "回本点 = 快通道组累计总账首次低于基线组累计总账时的用例序号（同一遍内按序号配对）。分别按估算费用（元）、大模型 token（输入 + 输出，含技能工坊）、耗时（含学习耗时）计算，并标出之后是否一直低于基线。",
     "hit_latency_ratio": "命中耗时比 = 快通道组 fast_hit 用例端到端耗时的中位数 / 基线组同一批用例耗时的中位数。",
     "hit_token_ratio": "命中 token 比 = 快通道组 fast_hit 用例大模型 token（输入 + 输出）的中位数 / 基线组同一批用例的中位数；另列含 Jev 输入 token 的口径。"
   },
@@ -62,21 +62,23 @@
     "forge": "deepseek-v4-pro"
   },
   "pricing": {
-    "unit": "USD / 1M tokens",
+    "unit": "CNY / 1M tokens",
     "models": {
       "deepseek-flash": {
-        "input_per_m": 0.3,
-        "cached_input_per_m": 0.006,
-        "output_per_m": 1.2
+        "input_per_m": 2.0,
+        "cached_input_per_m": 0.04,
+        "output_per_m": 8.0
       },
       "deepseek-v4-pro": {
-        "input_per_m": 1.32,
-        "cached_input_per_m": 0.044,
-        "output_per_m": 3.96
+        "input_per_m": 9.0,
+        "cached_input_per_m": 0.3,
+        "output_per_m": 27.0
       }
     },
-    "jev_input_per_m": 0.042,
-    "source": "DeepSeek 官方价格页（高峰时段，2026-10-20）；Jev 按 TypeSafe 公布的 0.042/M 输入"
+    "jev_input_per_m": 0.28224,
+    "jev_input_usd_per_m": 0.042,
+    "usd_cny_rate": 6.72,
+    "source": "单位元 / 百万 token；DeepSeek 官方中文价格页（高峰时段价，2026-10-23 查阅）；Jev 按 TypeSafe 公布的 0.042 美元 / 百万输入 token，按汇率 6.72（2026-10-20 人民币中间价）换算"
   },
   "lanes": [
     {
@@ -125,49 +127,49 @@
         "per_request": {
           "mean_llm_tokens": 4781.36,
           "mean_ms": 3531.44,
-          "mean_usd": 0.0006465106799999999,
+          "mean_cny": 0.004316610879999999,
           "by_path": {
             "fast_fallback(exec_error)": {
               "count": 1,
               "median_ms": 6567,
               "median_llm_tokens": 13949,
-              "mean_usd": 0.0012558719999999999
+              "mean_cny": 0.00838075456
             },
             "fast_fallback(no_match)": {
               "count": 9,
               "median_ms": 5425,
               "median_llm_tokens": 11544,
-              "mean_usd": 0.001248322
+              "mean_cny": 0.008326543786666666
             },
             "fast_fallback(param_missing)": {
               "count": 2,
               "median_ms": 5609.0,
               "median_llm_tokens": 8329.5,
-              "mean_usd": 0.0010594229999999999
+              "mean_cny": 0.007069736
             },
             "fast_fallback(precondition_failed)": {
               "count": 5,
               "median_ms": 7771,
               "median_llm_tokens": 17025,
-              "mean_usd": 0.0015492684
+              "mean_cny": 0.010333110271999998
             },
             "fast_fallback(verify_failed)": {
               "count": 1,
               "median_ms": 6347,
               "median_llm_tokens": 9096,
-              "mean_usd": 0.001125672
+              "mean_cny": 0.00751138816
             },
             "fast_hit": {
               "count": 31,
               "median_ms": 1561,
               "median_llm_tokens": 270,
-              "mean_usd": 0.00025442167741935483
+              "mean_cny": 0.0017037291561290322
             },
             "slow": {
               "count": 1,
               "median_ms": 4378,
               "median_llm_tokens": 11284,
-              "mean_usd": 0.000956832
+              "mean_cny": 0.00637888
             }
           }
         },
@@ -190,9 +192,11 @@
           "request_ms": 176572,
           "forge_ms": 644710,
           "ms": 821282,
-          "request_usd": 0.032325533999999996,
-          "forge_usd": 0.20618809800000001,
-          "usd": 0.238513632,
+          "request_llm_cny": 0.17463056,
+          "request_jev_cny": 0.041199984,
+          "request_cny": 0.21583054399999999,
+          "forge_cny": 1.40580019296,
+          "cny": 1.62163073696,
           "forge_runs": 6,
           "forge_outcomes": {
             "admitted": 3,
@@ -229,7 +233,9 @@
           "ms": 4378,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000956832,
+          "request_llm_cny": 0.00637888,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.00637888,
           "forge": {
             "operation": "distill",
             "outcome": "admitted",
@@ -240,13 +246,13 @@
             "jev_input_tokens": 380,
             "jev_ms": 492,
             "ms": 128617,
-            "usd": 0.04133328
+            "cny": 0.2818162512
           },
-          "total_usd": 0.042290112,
+          "total_cny": 0.28819513119999995,
           "total_llm_tokens": 25397,
           "total_ms": 132995,
           "cumulative": {
-            "usd": 0.042290112,
+            "cny": 0.28819513119999995,
             "llm_tokens": 25397.0,
             "ms": 132995.0
           }
@@ -278,7 +284,9 @@
           "ms": 4690,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000827106,
+          "request_llm_cny": 0.00513296,
+          "request_jev_cny": 0.00038412863999999996,
+          "request_cny": 0.00551708864,
           "forge": {
             "operation": "distill",
             "outcome": "admitted",
@@ -289,13 +297,13 @@
             "jev_input_tokens": 1655,
             "jev_ms": 509,
             "ms": 126131,
-            "usd": 0.039060022
+            "cny": 0.2663115072
           },
-          "total_usd": 0.039887128,
+          "total_cny": 0.27182859584,
           "total_llm_tokens": 22968,
           "total_ms": 130821,
           "cumulative": {
-            "usd": 0.08217724,
+            "cny": 0.5600237270399999,
             "llm_tokens": 48365.0,
             "ms": 263816.0
           }
@@ -327,7 +335,9 @@
           "ms": 4732,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0008381339999999999,
+          "request_llm_cny": 0.005109600000000001,
+          "request_jev_cny": 0.00048178368,
+          "request_cny": 0.005591383680000001,
           "forge": {
             "operation": "distill",
             "outcome": "admitted",
@@ -338,13 +348,13 @@
             "jev_input_tokens": 2152,
             "jev_ms": 512,
             "ms": 103563,
-            "usd": 0.032822423999999996
+            "cny": 0.22378038048
           },
-          "total_usd": 0.03366055799999999,
+          "total_cny": 0.22937176416000002,
           "total_llm_tokens": 19857,
           "total_ms": 108295,
           "cumulative": {
-            "usd": 0.11583779799999999,
+            "cny": 0.7893954912,
             "llm_tokens": 68222.0,
             "ms": 372111.0
           }
@@ -376,13 +386,15 @@
           "ms": 1160,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000138516,
+          "request_llm_cny": 0.0,
+          "request_jev_cny": 0.0009308275199999999,
+          "request_cny": 0.0009308275199999999,
           "forge": null,
-          "total_usd": 0.000138516,
+          "total_cny": 0.0009308275199999999,
           "total_llm_tokens": 0,
           "total_ms": 1160,
           "cumulative": {
-            "usd": 0.115976314,
+            "cny": 0.7903263187199999,
             "llm_tokens": 68222.0,
             "ms": 373271.0
           }
@@ -414,13 +426,15 @@
           "ms": 3303,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000344616,
+          "request_llm_cny": 0.001332,
+          "request_jev_cny": 0.00097316352,
+          "request_cny": 0.00230516352,
           "forge": null,
-          "total_usd": 0.000344616,
+          "total_cny": 0.00230516352,
           "total_llm_tokens": 486,
           "total_ms": 3303,
           "cumulative": {
-            "usd": 0.11632093,
+            "cny": 0.7926314822399999,
             "llm_tokens": 68708.0,
             "ms": 376574.0
           }
@@ -452,7 +466,9 @@
           "ms": 6347,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.001125672,
+          "request_llm_cny": 0.0066409600000000004,
+          "request_jev_cny": 0.0008704281599999999,
+          "request_cny": 0.00751138816,
           "forge": {
             "operation": "repair",
             "outcome": "upgraded",
@@ -463,13 +479,13 @@
             "jev_input_tokens": 0,
             "jev_ms": 0,
             "ms": 130540,
-            "usd": 0.04201938400000001
+            "cny": 0.28649579999999997
           },
-          "total_usd": 0.04314505600000001,
+          "total_cny": 0.29400718816,
           "total_llm_tokens": 25121,
           "total_ms": 136887,
           "cumulative": {
-            "usd": 0.159465986,
+            "cny": 1.0866386704,
             "llm_tokens": 93829.0,
             "ms": 513461.0
           }
@@ -501,13 +517,15 @@
           "ms": 1297,
           "clarifications": 1,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00017383800000000003,
+          "request_llm_cny": 0.0,
+          "request_jev_cny": 0.00116819136,
+          "request_cny": 0.00116819136,
           "forge": null,
-          "total_usd": 0.00017383800000000003,
+          "total_cny": 0.00116819136,
           "total_llm_tokens": 0,
           "total_ms": 1297,
           "cumulative": {
-            "usd": 0.159639824,
+            "cny": 1.0878068617599999,
             "llm_tokens": 93829.0,
             "ms": 514758.0
           }
@@ -539,13 +557,15 @@
           "ms": 4695,
           "clarifications": 1,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000482928,
+          "request_llm_cny": 0.001978,
+          "request_jev_cny": 0.0012514521600000001,
+          "request_cny": 0.00322945216,
           "forge": null,
-          "total_usd": 0.000482928,
+          "total_cny": 0.00322945216,
           "total_llm_tokens": 731,
           "total_ms": 4695,
           "cumulative": {
-            "usd": 0.160122752,
+            "cny": 1.09103631392,
             "llm_tokens": 94560.0,
             "ms": 519453.0
           }
@@ -577,13 +597,15 @@
           "ms": 4566,
           "clarifications": 1,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0006875399999999999,
+          "request_llm_cny": 0.00370888,
+          "request_jev_cny": 0.00088171776,
+          "request_cny": 0.00459059776,
           "forge": null,
-          "total_usd": 0.0006875399999999999,
+          "total_cny": 0.00459059776,
           "total_llm_tokens": 4220,
           "total_ms": 4566,
           "cumulative": {
-            "usd": 0.160810292,
+            "cny": 1.09562691168,
             "llm_tokens": 98780.0,
             "ms": 524019.0
           }
@@ -615,13 +637,15 @@
           "ms": 5425,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0011539500000000002,
+          "request_llm_cny": 0.0071064,
+          "request_jev_cny": 0.0005912927999999999,
+          "request_cny": 0.007697692799999999,
           "forge": null,
-          "total_usd": 0.0011539500000000002,
+          "total_cny": 0.007697692799999999,
           "total_llm_tokens": 14075,
           "total_ms": 5425,
           "cumulative": {
-            "usd": 0.16196424199999998,
+            "cny": 1.10332460448,
             "llm_tokens": 112855.0,
             "ms": 529444.0
           }
@@ -653,13 +677,15 @@
           "ms": 1036,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00014028,
+          "request_llm_cny": 0.0,
+          "request_jev_cny": 0.0009426816,
+          "request_cny": 0.0009426816,
           "forge": null,
-          "total_usd": 0.00014028,
+          "total_cny": 0.0009426816,
           "total_llm_tokens": 0,
           "total_ms": 1036,
           "cumulative": {
-            "usd": 0.16210452199999997,
+            "cny": 1.10426728608,
             "llm_tokens": 112855.0,
             "ms": 530480.0
           }
@@ -691,13 +717,15 @@
           "ms": 3430,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00033197399999999996,
+          "request_llm_cny": 0.001248,
+          "request_jev_cny": 0.00097288128,
+          "request_cny": 0.00222088128,
           "forge": null,
-          "total_usd": 0.00033197399999999996,
+          "total_cny": 0.00222088128,
           "total_llm_tokens": 489,
           "total_ms": 3430,
           "cumulative": {
-            "usd": 0.16243649599999999,
+            "cny": 1.10648816736,
             "llm_tokens": 113344.0,
             "ms": 533910.0
           }
@@ -729,13 +757,15 @@
           "ms": 1848,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000232716,
+          "request_llm_cny": 0.00067,
+          "request_jev_cny": 0.0008884915199999999,
+          "request_cny": 0.00155849152,
           "forge": null,
-          "total_usd": 0.000232716,
+          "total_cny": 0.00155849152,
           "total_llm_tokens": 275,
           "total_ms": 1848,
           "cumulative": {
-            "usd": 0.16266921199999998,
+            "cny": 1.10804665888,
             "llm_tokens": 113619.0,
             "ms": 535758.0
           }
@@ -767,13 +797,15 @@
           "ms": 1044,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000138894,
+          "request_llm_cny": 0.0,
+          "request_jev_cny": 0.0009333676799999999,
+          "request_cny": 0.0009333676799999999,
           "forge": null,
-          "total_usd": 0.000138894,
+          "total_cny": 0.0009333676799999999,
           "total_llm_tokens": 0,
           "total_ms": 1044,
           "cumulative": {
-            "usd": 0.16280810599999998,
+            "cny": 1.10898002656,
             "llm_tokens": 113619.0,
             "ms": 536802.0
           }
@@ -805,13 +837,15 @@
           "ms": 6510,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.001942074,
+          "request_llm_cny": 0.012370639999999999,
+          "request_jev_cny": 0.00058113216,
+          "request_cny": 0.012951772159999998,
           "forge": null,
-          "total_usd": 0.001942074,
+          "total_cny": 0.012951772159999998,
           "total_llm_tokens": 12364,
           "total_ms": 6510,
           "cumulative": {
-            "usd": 0.16475017999999997,
+            "cny": 1.1219317987200002,
             "llm_tokens": 125983.0,
             "ms": 543312.0
           }
@@ -843,7 +877,9 @@
           "ms": 3839,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000739896,
+          "request_llm_cny": 0.00434968,
+          "request_jev_cny": 0.00058762368,
+          "request_cny": 0.0049373036799999995,
           "forge": {
             "operation": "distill",
             "outcome": "discarded",
@@ -854,13 +890,13 @@
             "jev_input_tokens": 2542,
             "jev_ms": 487,
             "ms": 495,
-            "usd": 0.00010676400000000001
+            "cny": 0.00071745408
           },
-          "total_usd": 0.00084666,
+          "total_cny": 0.005654757759999999,
           "total_llm_tokens": 5990,
           "total_ms": 4334,
           "cumulative": {
-            "usd": 0.16559683999999997,
+            "cny": 1.12758655648,
             "llm_tokens": 131973.0,
             "ms": 547646.0
           }
@@ -892,13 +928,15 @@
           "ms": 6771,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.001307448,
+          "request_llm_cny": 0.00812888,
+          "request_jev_cny": 0.00059213952,
+          "request_cny": 0.00872101952,
           "forge": null,
-          "total_usd": 0.001307448,
+          "total_cny": 0.00872101952,
           "total_llm_tokens": 14758,
           "total_ms": 6771,
           "cumulative": {
-            "usd": 0.16690428799999996,
+            "cny": 1.136307576,
             "llm_tokens": 146731.0,
             "ms": 554417.0
           }
@@ -930,13 +968,15 @@
           "ms": 3862,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00039140400000000004,
+          "request_llm_cny": 0.00164,
+          "request_jev_cny": 0.00097711488,
+          "request_cny": 0.00261711488,
           "forge": null,
-          "total_usd": 0.00039140400000000004,
+          "total_cny": 0.00261711488,
           "total_llm_tokens": 649,
           "total_ms": 3862,
           "cumulative": {
-            "usd": 0.16729569199999997,
+            "cny": 1.1389246908800001,
             "llm_tokens": 147380.0,
             "ms": 558279.0
           }
@@ -968,13 +1008,15 @@
           "ms": 1587,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000235962,
+          "request_llm_cny": 0.000674,
+          "request_jev_cny": 0.00090627264,
+          "request_cny": 0.00158027264,
           "forge": null,
-          "total_usd": 0.000235962,
+          "total_cny": 0.00158027264,
           "total_llm_tokens": 277,
           "total_ms": 1587,
           "cumulative": {
-            "usd": 0.16753165399999997,
+            "cny": 1.1405049635200002,
             "llm_tokens": 147657.0,
             "ms": 559866.0
           }
@@ -1006,13 +1048,15 @@
           "ms": 931,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000138684,
+          "request_llm_cny": 0.0,
+          "request_jev_cny": 0.00093195648,
+          "request_cny": 0.00093195648,
           "forge": null,
-          "total_usd": 0.000138684,
+          "total_cny": 0.00093195648,
           "total_llm_tokens": 0,
           "total_ms": 931,
           "cumulative": {
-            "usd": 0.16767033799999997,
+            "cny": 1.1414369200000003,
             "llm_tokens": 147657.0,
             "ms": 560797.0
           }
@@ -1044,13 +1088,15 @@
           "ms": 885,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000138264,
+          "request_llm_cny": 0.0,
+          "request_jev_cny": 0.00092913408,
+          "request_cny": 0.00092913408,
           "forge": null,
-          "total_usd": 0.000138264,
+          "total_cny": 0.00092913408,
           "total_llm_tokens": 0,
           "total_ms": 885,
           "cumulative": {
-            "usd": 0.16780860199999997,
+            "cny": 1.1423660540800002,
             "llm_tokens": 147657.0,
             "ms": 561682.0
           }
@@ -1082,13 +1128,15 @@
           "ms": 5067,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0012682199999999998,
+          "request_llm_cny": 0.00787632,
+          "request_jev_cny": 0.00058310784,
+          "request_cny": 0.008459427839999999,
           "forge": null,
-          "total_usd": 0.0012682199999999998,
+          "total_cny": 0.008459427839999999,
           "total_llm_tokens": 9688,
           "total_ms": 5067,
           "cumulative": {
-            "usd": 0.16907682199999996,
+            "cny": 1.1508254819200003,
             "llm_tokens": 157345.0,
             "ms": 566749.0
           }
@@ -1120,13 +1168,15 @@
           "ms": 1949,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000230292,
+          "request_llm_cny": 0.00066,
+          "request_jev_cny": 0.00088228224,
+          "request_cny": 0.00154228224,
           "forge": null,
-          "total_usd": 0.000230292,
+          "total_cny": 0.00154228224,
           "total_llm_tokens": 270,
           "total_ms": 1949,
           "cumulative": {
-            "usd": 0.16930711399999995,
+            "cny": 1.1523677641600003,
             "llm_tokens": 157615.0,
             "ms": 568698.0
           }
@@ -1158,13 +1208,15 @@
           "ms": 993,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00013923,
+          "request_llm_cny": 0.0,
+          "request_jev_cny": 0.0009356255999999999,
+          "request_cny": 0.0009356255999999999,
           "forge": null,
-          "total_usd": 0.00013923,
+          "total_cny": 0.0009356255999999999,
           "total_llm_tokens": 0,
           "total_ms": 993,
           "cumulative": {
-            "usd": 0.16944634399999994,
+            "cny": 1.1533033897600002,
             "llm_tokens": 157615.0,
             "ms": 569691.0
           }
@@ -1196,13 +1248,15 @@
           "ms": 8808,
           "clarifications": 1,
           "superfluous_heuristic": 0,
-          "request_usd": 0.002446572,
+          "request_llm_cny": 0.01573032,
+          "request_jev_cny": 0.00058480128,
+          "request_cny": 0.016315121279999997,
           "forge": null,
-          "total_usd": 0.002446572,
+          "total_cny": 0.016315121279999997,
           "total_llm_tokens": 24665,
           "total_ms": 8808,
           "cumulative": {
-            "usd": 0.17189291599999995,
+            "cny": 1.1696185110400001,
             "llm_tokens": 182280.0,
             "ms": 578499.0
           }
@@ -1234,13 +1288,15 @@
           "ms": 2846,
           "clarifications": 1,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00036099600000000004,
+          "request_llm_cny": 0.00136,
+          "request_jev_cny": 0.00105501312,
+          "request_cny": 0.00241501312,
           "forge": null,
-          "total_usd": 0.00036099600000000004,
+          "total_cny": 0.00241501312,
           "total_llm_tokens": 560,
           "total_ms": 2846,
           "cumulative": {
-            "usd": 0.17225391199999995,
+            "cny": 1.1720335241600002,
             "llm_tokens": 182840.0,
             "ms": 581345.0
           }
@@ -1272,13 +1328,15 @@
           "ms": 976,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00013830600000000001,
+          "request_llm_cny": 0.0,
+          "request_jev_cny": 0.0009294163199999999,
+          "request_cny": 0.0009294163199999999,
           "forge": null,
-          "total_usd": 0.00013830600000000001,
+          "total_cny": 0.0009294163199999999,
           "total_llm_tokens": 0,
           "total_ms": 976,
           "cumulative": {
-            "usd": 0.17239221799999996,
+            "cny": 1.1729629404800002,
             "llm_tokens": 182840.0,
             "ms": 582321.0
           }
@@ -1310,13 +1368,15 @@
           "ms": 3872,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000415758,
+          "request_llm_cny": 0.001806,
+          "request_jev_cny": 0.00097344576,
+          "request_cny": 0.00277944576,
           "forge": null,
-          "total_usd": 0.000415758,
+          "total_cny": 0.00277944576,
           "total_llm_tokens": 675,
           "total_ms": 3872,
           "cumulative": {
-            "usd": 0.17280797599999995,
+            "cny": 1.1757423862400003,
             "llm_tokens": 183515.0,
             "ms": 586193.0
           }
@@ -1348,13 +1408,15 @@
           "ms": 1504,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000226326,
+          "request_llm_cny": 0.000626,
+          "request_jev_cny": 0.00088990272,
+          "request_cny": 0.0015159027200000001,
           "forge": null,
-          "total_usd": 0.000226326,
+          "total_cny": 0.0015159027200000001,
           "total_llm_tokens": 268,
           "total_ms": 1504,
           "cumulative": {
-            "usd": 0.17303430199999995,
+            "cny": 1.1772582889600003,
             "llm_tokens": 183783.0,
             "ms": 587697.0
           }
@@ -1388,7 +1450,9 @@
           "ms": 6567,
           "clarifications": 2,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0012558719999999999,
+          "request_llm_cny": 0.00733816,
+          "request_jev_cny": 0.00104259456,
+          "request_cny": 0.00838075456,
           "forge": {
             "operation": "repair",
             "outcome": "upgraded",
@@ -1399,13 +1463,13 @@
             "jev_input_tokens": 0,
             "jev_ms": 0,
             "ms": 155364,
-            "usd": 0.050846224
+            "cny": 0.3466788
           },
-          "total_usd": 0.052102096,
+          "total_cny": 0.35505955456,
           "total_llm_tokens": 32713,
           "total_ms": 161931,
           "cumulative": {
-            "usd": 0.22513639799999996,
+            "cny": 1.5323178435200002,
             "llm_tokens": 216496.0,
             "ms": 749628.0
           }
@@ -1437,13 +1501,15 @@
           "ms": 1067,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00013906200000000002,
+          "request_llm_cny": 0.0,
+          "request_jev_cny": 0.00093449664,
+          "request_cny": 0.00093449664,
           "forge": null,
-          "total_usd": 0.00013906200000000002,
+          "total_cny": 0.00093449664,
           "total_llm_tokens": 0,
           "total_ms": 1067,
           "cumulative": {
-            "usd": 0.22527545999999996,
+            "cny": 1.5332523401600002,
             "llm_tokens": 216496.0,
             "ms": 750695.0
           }
@@ -1475,13 +1541,15 @@
           "ms": 4208,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00043986,
+          "request_llm_cny": 0.001972,
+          "request_jev_cny": 0.0009680832,
+          "request_cny": 0.0029400831999999997,
           "forge": null,
-          "total_usd": 0.00043986,
+          "total_cny": 0.0029400831999999997,
           "total_llm_tokens": 662,
           "total_ms": 4208,
           "cumulative": {
-            "usd": 0.22571531999999994,
+            "cny": 1.5361924233600002,
             "llm_tokens": 217158.0,
             "ms": 754903.0
           }
@@ -1513,13 +1581,15 @@
           "ms": 1571,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000232392,
+          "request_llm_cny": 0.00066,
+          "request_jev_cny": 0.0008963942399999999,
+          "request_cny": 0.00155639424,
           "forge": null,
-          "total_usd": 0.000232392,
+          "total_cny": 0.00155639424,
           "total_llm_tokens": 270,
           "total_ms": 1571,
           "cumulative": {
-            "usd": 0.22594771199999994,
+            "cny": 1.5377488176000003,
             "llm_tokens": 217428.0,
             "ms": 756474.0
           }
@@ -1551,13 +1621,15 @@
           "ms": 1082,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000138852,
+          "request_llm_cny": 0.0,
+          "request_jev_cny": 0.0009330854399999999,
+          "request_cny": 0.0009330854399999999,
           "forge": null,
-          "total_usd": 0.000138852,
+          "total_cny": 0.0009330854399999999,
           "total_llm_tokens": 0,
           "total_ms": 1082,
           "cumulative": {
-            "usd": 0.22608656399999993,
+            "cny": 1.5386819030400003,
             "llm_tokens": 217428.0,
             "ms": 757556.0
           }
@@ -1589,13 +1661,15 @@
           "ms": 4698,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000522894,
+          "request_llm_cny": 0.002518,
+          "request_jev_cny": 0.00097570368,
+          "request_cny": 0.00349370368,
           "forge": null,
-          "total_usd": 0.000522894,
+          "total_cny": 0.00349370368,
           "total_llm_tokens": 953,
           "total_ms": 4698,
           "cumulative": {
-            "usd": 0.22660945799999993,
+            "cny": 1.5421756067200003,
             "llm_tokens": 218381.0,
             "ms": 762254.0
           }
@@ -1627,13 +1701,15 @@
           "ms": 1695,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00023253599999999998,
+          "request_llm_cny": 0.000666,
+          "request_jev_cny": 0.0008913139199999999,
+          "request_cny": 0.00155731392,
           "forge": null,
-          "total_usd": 0.00023253599999999998,
+          "total_cny": 0.00155731392,
           "total_llm_tokens": 273,
           "total_ms": 1695,
           "cumulative": {
-            "usd": 0.22684199399999994,
+            "cny": 1.5437329206400003,
             "llm_tokens": 218654.0,
             "ms": 763949.0
           }
@@ -1665,13 +1741,15 @@
           "ms": 5401,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00110187,
+          "request_llm_cny": 0.00676088,
+          "request_jev_cny": 0.00058959936,
+          "request_cny": 0.00735047936,
           "forge": null,
-          "total_usd": 0.00110187,
+          "total_cny": 0.00735047936,
           "total_llm_tokens": 11313,
           "total_ms": 5401,
           "cumulative": {
-            "usd": 0.22794386399999994,
+            "cny": 1.5510834000000004,
             "llm_tokens": 229967.0,
             "ms": 769350.0
           }
@@ -1703,13 +1781,15 @@
           "ms": 6043,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0005990699999999999,
+          "request_llm_cny": 0.003018,
+          "request_jev_cny": 0.0009836064,
+          "request_cny": 0.0040016064,
           "forge": null,
-          "total_usd": 0.0005990699999999999,
+          "total_cny": 0.0040016064,
           "total_llm_tokens": 1041,
           "total_ms": 6043,
           "cumulative": {
-            "usd": 0.22854293399999995,
+            "cny": 1.5550850064000004,
             "llm_tokens": 231008.0,
             "ms": 775393.0
           }
@@ -1741,13 +1821,15 @@
           "ms": 1561,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00023226600000000002,
+          "request_llm_cny": 0.00066,
+          "request_jev_cny": 0.00089554752,
+          "request_cny": 0.00155554752,
           "forge": null,
-          "total_usd": 0.00023226600000000002,
+          "total_cny": 0.00155554752,
           "total_llm_tokens": 270,
           "total_ms": 1561,
           "cumulative": {
-            "usd": 0.22877519999999996,
+            "cny": 1.5566405539200003,
             "llm_tokens": 231278.0,
             "ms": 776954.0
           }
@@ -1779,13 +1861,15 @@
           "ms": 965,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000139146,
+          "request_llm_cny": 0.0,
+          "request_jev_cny": 0.00093506112,
+          "request_cny": 0.00093506112,
           "forge": null,
-          "total_usd": 0.000139146,
+          "total_cny": 0.00093506112,
           "total_llm_tokens": 0,
           "total_ms": 965,
           "cumulative": {
-            "usd": 0.22891434599999996,
+            "cny": 1.5575756150400004,
             "llm_tokens": 231278.0,
             "ms": 777919.0
           }
@@ -1817,13 +1901,15 @@
           "ms": 7771,
           "clarifications": 1,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00161211,
+          "request_llm_cny": 0.010165279999999999,
+          "request_jev_cny": 0.0005867769600000001,
+          "request_cny": 0.010752056959999999,
           "forge": null,
-          "total_usd": 0.00161211,
+          "total_cny": 0.010752056959999999,
           "total_llm_tokens": 17847,
           "total_ms": 7771,
           "cumulative": {
-            "usd": 0.23052645599999996,
+            "cny": 1.5683276720000003,
             "llm_tokens": 249125.0,
             "ms": 785690.0
           }
@@ -1855,13 +1941,15 @@
           "ms": 7771,
           "clarifications": 1,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0018458939999999998,
+          "request_llm_cny": 0.0117272,
+          "request_jev_cny": 0.00058339008,
+          "request_cny": 0.01231059008,
           "forge": null,
-          "total_usd": 0.0018458939999999998,
+          "total_cny": 0.01231059008,
           "total_llm_tokens": 17025,
           "total_ms": 7771,
           "cumulative": {
-            "usd": 0.23237234999999995,
+            "cny": 1.5806382620800004,
             "llm_tokens": 266150.0,
             "ms": 793461.0
           }
@@ -1893,13 +1981,15 @@
           "ms": 6652,
           "clarifications": 1,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0014313059999999998,
+          "request_llm_cny": 0.008687760000000001,
+          "request_jev_cny": 0.00086111424,
+          "request_cny": 0.009548874240000001,
           "forge": null,
-          "total_usd": 0.0014313059999999998,
+          "total_cny": 0.009548874240000001,
           "total_llm_tokens": 12439,
           "total_ms": 6652,
           "cumulative": {
-            "usd": 0.23380365599999994,
+            "cny": 1.5901871363200004,
             "llm_tokens": 278589.0,
             "ms": 800113.0
           }
@@ -1931,13 +2021,15 @@
           "ms": 5731,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0011063159999999998,
+          "request_llm_cny": 0.00677512,
+          "request_jev_cny": 0.00060512256,
+          "request_cny": 0.00738024256,
           "forge": null,
-          "total_usd": 0.0011063159999999998,
+          "total_cny": 0.00738024256,
           "total_llm_tokens": 11544,
           "total_ms": 5731,
           "cumulative": {
-            "usd": 0.23490997199999994,
+            "cny": 1.5975673788800004,
             "llm_tokens": 290133.0,
             "ms": 805844.0
           }
@@ -1969,13 +2061,15 @@
           "ms": 2413,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000301788,
+          "request_llm_cny": 0.001042,
+          "request_jev_cny": 0.00097767936,
+          "request_cny": 0.00201967936,
           "forge": null,
-          "total_usd": 0.000301788,
+          "total_cny": 0.00201967936,
           "total_llm_tokens": 344,
           "total_ms": 2413,
           "cumulative": {
-            "usd": 0.23521175999999994,
+            "cny": 1.5995870582400005,
             "llm_tokens": 290477.0,
             "ms": 808257.0
           }
@@ -2007,13 +2101,15 @@
           "ms": 1539,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000232392,
+          "request_llm_cny": 0.00066,
+          "request_jev_cny": 0.0008963942399999999,
+          "request_cny": 0.00155639424,
           "forge": null,
-          "total_usd": 0.000232392,
+          "total_cny": 0.00155639424,
           "total_llm_tokens": 270,
           "total_ms": 1539,
           "cumulative": {
-            "usd": 0.23544415199999993,
+            "cny": 1.6011434524800006,
             "llm_tokens": 290747.0,
             "ms": 809796.0
           }
@@ -2045,13 +2141,15 @@
           "ms": 850,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00013923,
+          "request_llm_cny": 0.0,
+          "request_jev_cny": 0.0009356255999999999,
+          "request_cny": 0.0009356255999999999,
           "forge": null,
-          "total_usd": 0.00013923,
+          "total_cny": 0.0009356255999999999,
           "total_llm_tokens": 0,
           "total_ms": 850,
           "cumulative": {
-            "usd": 0.23558338199999992,
+            "cny": 1.6020790780800005,
             "llm_tokens": 290747.0,
             "ms": 810646.0
           }
@@ -2083,13 +2181,15 @@
           "ms": 7641,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00242679,
+          "request_llm_cny": 0.01560376,
+          "request_jev_cny": 0.00057943872,
+          "request_cny": 0.01618319872,
           "forge": null,
-          "total_usd": 0.00242679,
+          "total_cny": 0.01618319872,
           "total_llm_tokens": 19670,
           "total_ms": 7641,
           "cumulative": {
-            "usd": 0.23801017199999994,
+            "cny": 1.6182622768000006,
             "llm_tokens": 310417.0,
             "ms": 818287.0
           }
@@ -2121,13 +2221,15 @@
           "ms": 2164,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00036486,
+          "request_llm_cny": 0.00184888,
+          "request_jev_cny": 0.0005881881599999999,
+          "request_cny": 0.00243706816,
           "forge": null,
-          "total_usd": 0.00036486,
+          "total_cny": 0.00243706816,
           "total_llm_tokens": 3554,
           "total_ms": 2164,
           "cumulative": {
-            "usd": 0.23837503199999993,
+            "cny": 1.6206993449600007,
             "llm_tokens": 313971.0,
             "ms": 820451.0
           }
@@ -2159,13 +2261,15 @@
           "ms": 831,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00013860000000000004,
+          "request_llm_cny": 0.0,
+          "request_jev_cny": 0.000931392,
+          "request_cny": 0.000931392,
           "forge": null,
-          "total_usd": 0.00013860000000000004,
+          "total_cny": 0.000931392,
           "total_llm_tokens": 0,
           "total_ms": 831,
           "cumulative": {
-            "usd": 0.23851363199999992,
+            "cny": 1.6216307369600007,
             "llm_tokens": 313971.0,
             "ms": 821282.0
           }
@@ -2211,13 +2315,13 @@
         "per_request": {
           "mean_llm_tokens": 11141.0,
           "mean_ms": 4914.18,
-          "mean_usd": 0.0010663548,
+          "mean_cny": 0.0071090319999999995,
           "by_path": {
             "slow": {
               "count": 50,
               "median_ms": 4707.5,
               "median_llm_tokens": 10262.5,
-              "mean_usd": 0.0010663548
+              "mean_cny": 0.0071090319999999995
             }
           }
         },
@@ -2240,9 +2344,11 @@
           "request_ms": 245709,
           "forge_ms": 0,
           "ms": 245709,
-          "request_usd": 0.05331774,
-          "forge_usd": 0,
-          "usd": 0.05331774,
+          "request_llm_cny": 0.3554516,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.3554516,
+          "forge_cny": 0,
+          "cny": 0.3554516,
           "forge_runs": 0,
           "forge_outcomes": {}
         }
@@ -2275,13 +2381,15 @@
           "ms": 5602,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0012047040000000002,
+          "request_llm_cny": 0.00803136,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.00803136,
           "forge": null,
-          "total_usd": 0.0012047040000000002,
+          "total_cny": 0.00803136,
           "total_llm_tokens": 15472,
           "total_ms": 5602,
           "cumulative": {
-            "usd": 0.0012047040000000002,
+            "cny": 0.00803136,
             "llm_tokens": 15472.0,
             "ms": 5602.0
           }
@@ -2313,13 +2421,15 @@
           "ms": 3259,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0009214079999999999,
+          "request_llm_cny": 0.00614272,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.00614272,
           "forge": null,
-          "total_usd": 0.0009214079999999999,
+          "total_cny": 0.00614272,
           "total_llm_tokens": 8710,
           "total_ms": 3259,
           "cumulative": {
-            "usd": 0.0021261120000000003,
+            "cny": 0.014174079999999999,
             "llm_tokens": 24182.0,
             "ms": 8861.0
           }
@@ -2351,13 +2461,15 @@
           "ms": 3273,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00068142,
+          "request_llm_cny": 0.0045428000000000005,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0045428000000000005,
           "forge": null,
-          "total_usd": 0.00068142,
+          "total_cny": 0.0045428000000000005,
           "total_llm_tokens": 6095,
           "total_ms": 3273,
           "cumulative": {
-            "usd": 0.002807532,
+            "cny": 0.018716879999999998,
             "llm_tokens": 30277.0,
             "ms": 12134.0
           }
@@ -2389,13 +2501,15 @@
           "ms": 4347,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000973668,
+          "request_llm_cny": 0.0064911199999999995,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0064911199999999995,
           "forge": null,
-          "total_usd": 0.000973668,
+          "total_cny": 0.0064911199999999995,
           "total_llm_tokens": 11480,
           "total_ms": 4347,
           "cumulative": {
-            "usd": 0.0037812,
+            "cny": 0.025207999999999998,
             "llm_tokens": 41757.0,
             "ms": 16481.0
           }
@@ -2427,13 +2541,15 @@
           "ms": 4071,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0008614079999999999,
+          "request_llm_cny": 0.005742720000000001,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.005742720000000001,
           "forge": null,
-          "total_usd": 0.0008614079999999999,
+          "total_cny": 0.005742720000000001,
           "total_llm_tokens": 8627,
           "total_ms": 4071,
           "cumulative": {
-            "usd": 0.004642608,
+            "cny": 0.030950719999999998,
             "llm_tokens": 50384.0,
             "ms": 20552.0
           }
@@ -2465,13 +2581,15 @@
           "ms": 5094,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0008848440000000001,
+          "request_llm_cny": 0.00589896,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.00589896,
           "forge": null,
-          "total_usd": 0.0008848440000000001,
+          "total_cny": 0.00589896,
           "total_llm_tokens": 8821,
           "total_ms": 5094,
           "cumulative": {
-            "usd": 0.005527452,
+            "cny": 0.036849679999999996,
             "llm_tokens": 59205.0,
             "ms": 25646.0
           }
@@ -2503,13 +2621,15 @@
           "ms": 6451,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0016127039999999997,
+          "request_llm_cny": 0.01075136,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.01075136,
           "forge": null,
-          "total_usd": 0.0016127039999999997,
+          "total_cny": 0.01075136,
           "total_llm_tokens": 15725,
           "total_ms": 6451,
           "cumulative": {
-            "usd": 0.007140156,
+            "cny": 0.04760104,
             "llm_tokens": 74930.0,
             "ms": 32097.0
           }
@@ -2541,13 +2661,15 @@
           "ms": 4006,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000955176,
+          "request_llm_cny": 0.0063678400000000005,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0063678400000000005,
           "forge": null,
-          "total_usd": 0.000955176,
+          "total_cny": 0.0063678400000000005,
           "total_llm_tokens": 8813,
           "total_ms": 4006,
           "cumulative": {
-            "usd": 0.008095332,
+            "cny": 0.05396888,
             "llm_tokens": 83743.0,
             "ms": 36103.0
           }
@@ -2579,13 +2701,15 @@
           "ms": 5139,
           "clarifications": 2,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000902604,
+          "request_llm_cny": 0.00601736,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.00601736,
           "forge": null,
-          "total_usd": 0.000902604,
+          "total_cny": 0.00601736,
           "total_llm_tokens": 8166,
           "total_ms": 5139,
           "cumulative": {
-            "usd": 0.008997936,
+            "cny": 0.059986239999999996,
             "llm_tokens": 91909.0,
             "ms": 41242.0
           }
@@ -2617,13 +2741,15 @@
           "ms": 6516,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.001138896,
+          "request_llm_cny": 0.0075926399999999995,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0075926399999999995,
           "forge": null,
-          "total_usd": 0.001138896,
+          "total_cny": 0.0075926399999999995,
           "total_llm_tokens": 14458,
           "total_ms": 6516,
           "cumulative": {
-            "usd": 0.010136832,
+            "cny": 0.06757888,
             "llm_tokens": 106367.0,
             "ms": 47758.0
           }
@@ -2655,13 +2781,15 @@
           "ms": 5425,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.001052268,
+          "request_llm_cny": 0.00701512,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.00701512,
           "forge": null,
-          "total_usd": 0.001052268,
+          "total_cny": 0.00701512,
           "total_llm_tokens": 11598,
           "total_ms": 5425,
           "cumulative": {
-            "usd": 0.0111891,
+            "cny": 0.074594,
             "llm_tokens": 117965.0,
             "ms": 53183.0
           }
@@ -2693,13 +2821,15 @@
           "ms": 4335,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0006737039999999999,
+          "request_llm_cny": 0.004491360000000001,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.004491360000000001,
           "forge": null,
-          "total_usd": 0.0006737039999999999,
+          "total_cny": 0.004491360000000001,
           "total_llm_tokens": 8066,
           "total_ms": 4335,
           "cumulative": {
-            "usd": 0.011862804000000001,
+            "cny": 0.07908536,
             "llm_tokens": 126031.0,
             "ms": 57518.0
           }
@@ -2731,13 +2861,15 @@
           "ms": 5044,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00077394,
+          "request_llm_cny": 0.0051596,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0051596,
           "forge": null,
-          "total_usd": 0.00077394,
+          "total_cny": 0.0051596,
           "total_llm_tokens": 8273,
           "total_ms": 5044,
           "cumulative": {
-            "usd": 0.012636744000000002,
+            "cny": 0.08424496,
             "llm_tokens": 134304.0,
             "ms": 62562.0
           }
@@ -2769,13 +2901,15 @@
           "ms": 6688,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.001347072,
+          "request_llm_cny": 0.008980479999999999,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.008980479999999999,
           "forge": null,
-          "total_usd": 0.001347072,
+          "total_cny": 0.008980479999999999,
           "total_llm_tokens": 15709,
           "total_ms": 6688,
           "cumulative": {
-            "usd": 0.013983816000000001,
+            "cny": 0.09322543999999999,
             "llm_tokens": 150013.0,
             "ms": 69250.0
           }
@@ -2807,13 +2941,15 @@
           "ms": 6490,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0020470320000000003,
+          "request_llm_cny": 0.013646880000000002,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.013646880000000002,
           "forge": null,
-          "total_usd": 0.0020470320000000003,
+          "total_cny": 0.013646880000000002,
           "total_llm_tokens": 12728,
           "total_ms": 6490,
           "cumulative": {
-            "usd": 0.016030848,
+            "cny": 0.10687231999999999,
             "llm_tokens": 162741.0,
             "ms": 75740.0
           }
@@ -2845,13 +2981,15 @@
           "ms": 3646,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0006853199999999999,
+          "request_llm_cny": 0.0045688000000000005,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0045688000000000005,
           "forge": null,
-          "total_usd": 0.0006853199999999999,
+          "total_cny": 0.0045688000000000005,
           "total_llm_tokens": 6132,
           "total_ms": 3646,
           "cumulative": {
-            "usd": 0.016716168,
+            "cny": 0.11144111999999999,
             "llm_tokens": 168873.0,
             "ms": 79386.0
           }
@@ -2883,13 +3021,15 @@
           "ms": 5627,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0009234000000000001,
+          "request_llm_cny": 0.006156,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.006156,
           "forge": null,
-          "total_usd": 0.0009234000000000001,
+          "total_cny": 0.006156,
           "total_llm_tokens": 11271,
           "total_ms": 5627,
           "cumulative": {
-            "usd": 0.017639568,
+            "cny": 0.11759711999999999,
             "llm_tokens": 180144.0,
             "ms": 85013.0
           }
@@ -2921,13 +3061,15 @@
           "ms": 4704,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0008048399999999999,
+          "request_llm_cny": 0.005365600000000001,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.005365600000000001,
           "forge": null,
-          "total_usd": 0.0008048399999999999,
+          "total_cny": 0.005365600000000001,
           "total_llm_tokens": 8469,
           "total_ms": 4704,
           "cumulative": {
-            "usd": 0.018444408000000002,
+            "cny": 0.12296271999999998,
             "llm_tokens": 188613.0,
             "ms": 89717.0
           }
@@ -2959,13 +3101,15 @@
           "ms": 4067,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000886944,
+          "request_llm_cny": 0.00591296,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.00591296,
           "forge": null,
-          "total_usd": 0.000886944,
+          "total_cny": 0.00591296,
           "total_llm_tokens": 8852,
           "total_ms": 4067,
           "cumulative": {
-            "usd": 0.019331352000000003,
+            "cny": 0.12887568,
             "llm_tokens": 197465.0,
             "ms": 93784.0
           }
@@ -2997,13 +3141,15 @@
           "ms": 4899,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0009474,
+          "request_llm_cny": 0.006316,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.006316,
           "forge": null,
-          "total_usd": 0.0009474,
+          "total_cny": 0.006316,
           "total_llm_tokens": 11336,
           "total_ms": 4899,
           "cumulative": {
-            "usd": 0.020278752000000004,
+            "cny": 0.13519167999999998,
             "llm_tokens": 208801.0,
             "ms": 98683.0
           }
@@ -3035,13 +3181,15 @@
           "ms": 5320,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0009660360000000001,
+          "request_llm_cny": 0.00644024,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.00644024,
           "forge": null,
-          "total_usd": 0.0009660360000000001,
+          "total_cny": 0.00644024,
           "total_llm_tokens": 11625,
           "total_ms": 5320,
           "cumulative": {
-            "usd": 0.021244788000000004,
+            "cny": 0.14163191999999997,
             "llm_tokens": 220426.0,
             "ms": 104003.0
           }
@@ -3073,13 +3221,15 @@
           "ms": 4390,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.001194516,
+          "request_llm_cny": 0.00796344,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.00796344,
           "forge": null,
-          "total_usd": 0.001194516,
+          "total_cny": 0.00796344,
           "total_llm_tokens": 9950,
           "total_ms": 4390,
           "cumulative": {
-            "usd": 0.022439304000000004,
+            "cny": 0.14959535999999996,
             "llm_tokens": 230376.0,
             "ms": 108393.0
           }
@@ -3111,13 +3261,15 @@
           "ms": 4398,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00078204,
+          "request_llm_cny": 0.0052136000000000005,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0052136000000000005,
           "forge": null,
-          "total_usd": 0.00078204,
+          "total_cny": 0.0052136000000000005,
           "total_llm_tokens": 8261,
           "total_ms": 4398,
           "cumulative": {
-            "usd": 0.023221344000000005,
+            "cny": 0.15480895999999997,
             "llm_tokens": 238637.0,
             "ms": 112791.0
           }
@@ -3151,13 +3303,15 @@
           "ms": 7026,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.001656468,
+          "request_llm_cny": 0.011043119999999998,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.011043119999999998,
           "forge": null,
-          "total_usd": 0.001656468,
+          "total_cny": 0.011043119999999998,
           "total_llm_tokens": 15638,
           "total_ms": 7026,
           "cumulative": {
-            "usd": 0.024877812000000006,
+            "cny": 0.16585207999999996,
             "llm_tokens": 254275.0,
             "ms": 119817.0
           }
@@ -3189,13 +3343,15 @@
           "ms": 7263,
           "clarifications": 1,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0018019800000000001,
+          "request_llm_cny": 0.0120132,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0120132,
           "forge": null,
-          "total_usd": 0.0018019800000000001,
+          "total_cny": 0.0120132,
           "total_llm_tokens": 17228,
           "total_ms": 7263,
           "cumulative": {
-            "usd": 0.026679792000000008,
+            "cny": 0.17786527999999996,
             "llm_tokens": 271503.0,
             "ms": 127080.0
           }
@@ -3227,13 +3383,15 @@
           "ms": 4711,
           "clarifications": 1,
           "superfluous_heuristic": 0,
-          "request_usd": 0.001056,
+          "request_llm_cny": 0.00704,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.00704,
           "forge": null,
-          "total_usd": 0.001056,
+          "total_cny": 0.00704,
           "total_llm_tokens": 11275,
           "total_ms": 4711,
           "cumulative": {
-            "usd": 0.02773579200000001,
+            "cny": 0.18490527999999995,
             "llm_tokens": 282778.0,
             "ms": 131791.0
           }
@@ -3265,13 +3423,15 @@
           "ms": 5020,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0009459,
+          "request_llm_cny": 0.006306,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.006306,
           "forge": null,
-          "total_usd": 0.0009459,
+          "total_cny": 0.006306,
           "total_llm_tokens": 11397,
           "total_ms": 5020,
           "cumulative": {
-            "usd": 0.02868169200000001,
+            "cny": 0.19121127999999996,
             "llm_tokens": 294175.0,
             "ms": 136811.0
           }
@@ -3303,13 +3463,15 @@
           "ms": 3810,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000865308,
+          "request_llm_cny": 0.005768720000000001,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.005768720000000001,
           "forge": null,
-          "total_usd": 0.000865308,
+          "total_cny": 0.005768720000000001,
           "total_llm_tokens": 8607,
           "total_ms": 3810,
           "cumulative": {
-            "usd": 0.029547000000000007,
+            "cny": 0.19697999999999996,
             "llm_tokens": 302782.0,
             "ms": 140621.0
           }
@@ -3341,13 +3503,15 @@
           "ms": 4329,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0007895399999999999,
+          "request_llm_cny": 0.0052636,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0052636,
           "forge": null,
-          "total_usd": 0.0007895399999999999,
+          "total_cny": 0.0052636,
           "total_llm_tokens": 8280,
           "total_ms": 4329,
           "cumulative": {
-            "usd": 0.030336540000000006,
+            "cny": 0.20224359999999997,
             "llm_tokens": 311062.0,
             "ms": 144950.0
           }
@@ -3381,13 +3545,15 @@
           "ms": 5862,
           "clarifications": 1,
           "superfluous_heuristic": 0,
-          "request_usd": 0.001059984,
+          "request_llm_cny": 0.0070665599999999995,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0070665599999999995,
           "forge": null,
-          "total_usd": 0.001059984,
+          "total_cny": 0.0070665599999999995,
           "total_llm_tokens": 13231,
           "total_ms": 5862,
           "cumulative": {
-            "usd": 0.03139652400000001,
+            "cny": 0.20931015999999997,
             "llm_tokens": 324293.0,
             "ms": 150812.0
           }
@@ -3419,13 +3585,15 @@
           "ms": 4240,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000934932,
+          "request_llm_cny": 0.0062328800000000005,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0062328800000000005,
           "forge": null,
-          "total_usd": 0.000934932,
+          "total_cny": 0.0062328800000000005,
           "total_llm_tokens": 11214,
           "total_ms": 4240,
           "cumulative": {
-            "usd": 0.03233145600000001,
+            "cny": 0.21554303999999996,
             "llm_tokens": 335507.0,
             "ms": 155052.0
           }
@@ -3459,13 +3627,15 @@
           "ms": 3941,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0008043719999999999,
+          "request_llm_cny": 0.005362479999999999,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.005362479999999999,
           "forge": null,
-          "total_usd": 0.0008043719999999999,
+          "total_cny": 0.005362479999999999,
           "total_llm_tokens": 8270,
           "total_ms": 3941,
           "cumulative": {
-            "usd": 0.033135828000000006,
+            "cny": 0.22090551999999997,
             "llm_tokens": 343777.0,
             "ms": 158993.0
           }
@@ -3497,13 +3667,15 @@
           "ms": 4117,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0009118439999999999,
+          "request_llm_cny": 0.0060789600000000004,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0060789600000000004,
           "forge": null,
-          "total_usd": 0.0009118439999999999,
+          "total_cny": 0.0060789600000000004,
           "total_llm_tokens": 8872,
           "total_ms": 4117,
           "cumulative": {
-            "usd": 0.03404767200000001,
+            "cny": 0.22698447999999996,
             "llm_tokens": 352649.0,
             "ms": 163110.0
           }
@@ -3535,13 +3707,15 @@
           "ms": 6567,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.001288056,
+          "request_llm_cny": 0.00858704,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.00858704,
           "forge": null,
-          "total_usd": 0.001288056,
+          "total_cny": 0.00858704,
           "total_llm_tokens": 17266,
           "total_ms": 6567,
           "cumulative": {
-            "usd": 0.03533572800000001,
+            "cny": 0.23557151999999995,
             "llm_tokens": 369915.0,
             "ms": 169677.0
           }
@@ -3573,13 +3747,15 @@
           "ms": 3922,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00105378,
+          "request_llm_cny": 0.0070252,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0070252,
           "forge": null,
-          "total_usd": 0.00105378,
+          "total_cny": 0.0070252,
           "total_llm_tokens": 9605,
           "total_ms": 3922,
           "cumulative": {
-            "usd": 0.03638950800000001,
+            "cny": 0.24259671999999996,
             "llm_tokens": 379520.0,
             "ms": 173599.0
           }
@@ -3611,13 +3787,15 @@
           "ms": 4505,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00077454,
+          "request_llm_cny": 0.0051636,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0051636,
           "forge": null,
-          "total_usd": 0.00077454,
+          "total_cny": 0.0051636,
           "total_llm_tokens": 8257,
           "total_ms": 4505,
           "cumulative": {
-            "usd": 0.037164048000000005,
+            "cny": 0.24776031999999995,
             "llm_tokens": 387777.0,
             "ms": 178104.0
           }
@@ -3649,13 +3827,15 @@
           "ms": 7078,
           "clarifications": 1,
           "superfluous_heuristic": 0,
-          "request_usd": 0.001811688,
+          "request_llm_cny": 0.01207792,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.01207792,
           "forge": null,
-          "total_usd": 0.001811688,
+          "total_cny": 0.01207792,
           "total_llm_tokens": 25134,
           "total_ms": 7078,
           "cumulative": {
-            "usd": 0.038975736000000004,
+            "cny": 0.25983823999999994,
             "llm_tokens": 412911.0,
             "ms": 185182.0
           }
@@ -3687,13 +3867,15 @@
           "ms": 3864,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.001005312,
+          "request_llm_cny": 0.00670208,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.00670208,
           "forge": null,
-          "total_usd": 0.001005312,
+          "total_cny": 0.00670208,
           "total_llm_tokens": 9261,
           "total_ms": 3864,
           "cumulative": {
-            "usd": 0.039981048000000005,
+            "cny": 0.26654031999999994,
             "llm_tokens": 422172.0,
             "ms": 189046.0
           }
@@ -3725,13 +3907,15 @@
           "ms": 4103,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0008821439999999999,
+          "request_llm_cny": 0.00588096,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.00588096,
           "forge": null,
-          "total_usd": 0.0008821439999999999,
+          "total_cny": 0.00588096,
           "total_llm_tokens": 8833,
           "total_ms": 4103,
           "cumulative": {
-            "usd": 0.040863192000000007,
+            "cny": 0.27242127999999993,
             "llm_tokens": 431005.0,
             "ms": 193149.0
           }
@@ -3763,13 +3947,15 @@
           "ms": 5779,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0013710719999999999,
+          "request_llm_cny": 0.00914048,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.00914048,
           "forge": null,
-          "total_usd": 0.0013710719999999999,
+          "total_cny": 0.00914048,
           "total_llm_tokens": 12176,
           "total_ms": 5779,
           "cumulative": {
-            "usd": 0.04223426400000001,
+            "cny": 0.28156175999999994,
             "llm_tokens": 443181.0,
             "ms": 198928.0
           }
@@ -3801,13 +3987,15 @@
           "ms": 5633,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.001066692,
+          "request_llm_cny": 0.007111280000000001,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.007111280000000001,
           "forge": null,
-          "total_usd": 0.001066692,
+          "total_cny": 0.007111280000000001,
           "total_llm_tokens": 14084,
           "total_ms": 5633,
           "cumulative": {
-            "usd": 0.04330095600000001,
+            "cny": 0.28867303999999994,
             "llm_tokens": 457265.0,
             "ms": 204561.0
           }
@@ -3839,13 +4027,15 @@
           "ms": 5916,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.001338648,
+          "request_llm_cny": 0.00892432,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.00892432,
           "forge": null,
-          "total_usd": 0.001338648,
+          "total_cny": 0.00892432,
           "total_llm_tokens": 9798,
           "total_ms": 5916,
           "cumulative": {
-            "usd": 0.044639604000000006,
+            "cny": 0.2975973599999999,
             "llm_tokens": 467063.0,
             "ms": 210477.0
           }
@@ -3877,13 +4067,15 @@
           "ms": 3895,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00160056,
+          "request_llm_cny": 0.0106704,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0106704,
           "forge": null,
-          "total_usd": 0.00160056,
+          "total_cny": 0.0106704,
           "total_llm_tokens": 16208,
           "total_ms": 3895,
           "cumulative": {
-            "usd": 0.04624016400000001,
+            "cny": 0.30826775999999995,
             "llm_tokens": 483271.0,
             "ms": 214372.0
           }
@@ -3915,13 +4107,15 @@
           "ms": 4514,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0010618679999999999,
+          "request_llm_cny": 0.0070791199999999995,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0070791199999999995,
           "forge": null,
-          "total_usd": 0.0010618679999999999,
+          "total_cny": 0.0070791199999999995,
           "total_llm_tokens": 11570,
           "total_ms": 4514,
           "cumulative": {
-            "usd": 0.04730203200000001,
+            "cny": 0.31534687999999994,
             "llm_tokens": 494841.0,
             "ms": 218886.0
           }
@@ -3953,13 +4147,15 @@
           "ms": 4449,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.00076524,
+          "request_llm_cny": 0.0051016,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0051016,
           "forge": null,
-          "total_usd": 0.00076524,
+          "total_cny": 0.0051016,
           "total_llm_tokens": 8274,
           "total_ms": 4449,
           "cumulative": {
-            "usd": 0.04806727200000001,
+            "cny": 0.3204484799999999,
             "llm_tokens": 503115.0,
             "ms": 223335.0
           }
@@ -3991,13 +4187,15 @@
           "ms": 4971,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000884244,
+          "request_llm_cny": 0.00589496,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.00589496,
           "forge": null,
-          "total_usd": 0.000884244,
+          "total_cny": 0.00589496,
           "total_llm_tokens": 8828,
           "total_ms": 4971,
           "cumulative": {
-            "usd": 0.04895151600000001,
+            "cny": 0.32634343999999993,
             "llm_tokens": 511943.0,
             "ms": 228306.0
           }
@@ -4029,13 +4227,15 @@
           "ms": 4714,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0009939,
+          "request_llm_cny": 0.006626,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.006626,
           "forge": null,
-          "total_usd": 0.0009939,
+          "total_cny": 0.006626,
           "total_llm_tokens": 11380,
           "total_ms": 4714,
           "cumulative": {
-            "usd": 0.049945416000000006,
+            "cny": 0.33296943999999995,
             "llm_tokens": 523323.0,
             "ms": 233020.0
           }
@@ -4067,13 +4267,15 @@
           "ms": 6959,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.002303964,
+          "request_llm_cny": 0.01535976,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.01535976,
           "forge": null,
-          "total_usd": 0.002303964,
+          "total_cny": 0.01535976,
           "total_llm_tokens": 19581,
           "total_ms": 6959,
           "cumulative": {
-            "usd": 0.052249380000000005,
+            "cny": 0.34832919999999995,
             "llm_tokens": 542904.0,
             "ms": 239979.0
           }
@@ -4105,13 +4307,15 @@
           "ms": 1736,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.000279732,
+          "request_llm_cny": 0.0018648800000000002,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.0018648800000000002,
           "forge": null,
-          "total_usd": 0.000279732,
+          "total_cny": 0.0018648800000000002,
           "total_llm_tokens": 3571,
           "total_ms": 1736,
           "cumulative": {
-            "usd": 0.052529112,
+            "cny": 0.35019407999999996,
             "llm_tokens": 546475.0,
             "ms": 241715.0
           }
@@ -4143,13 +4347,15 @@
           "ms": 3994,
           "clarifications": 0,
           "superfluous_heuristic": 0,
-          "request_usd": 0.0007886279999999999,
+          "request_llm_cny": 0.005257520000000001,
+          "request_jev_cny": 0.0,
+          "request_cny": 0.005257520000000001,
           "forge": null,
-          "total_usd": 0.0007886279999999999,
+          "total_cny": 0.005257520000000001,
           "total_llm_tokens": 10575,
           "total_ms": 3994,
           "cumulative": {
-            "usd": 0.05331774,
+            "cny": 0.3554516,
             "llm_tokens": 557050.0,
             "ms": 245709.0
           }
@@ -4166,12 +4372,12 @@
           {
             "index": 1,
             "fast": {
-              "usd": 0.042290112,
+              "cny": 0.28819513119999995,
               "llm_tokens": 25397.0,
               "ms": 132995.0
             },
             "baseline": {
-              "usd": 0.0012047040000000002,
+              "cny": 0.00803136,
               "llm_tokens": 15472.0,
               "ms": 5602.0
             }
@@ -4179,12 +4385,12 @@
           {
             "index": 2,
             "fast": {
-              "usd": 0.08217724,
+              "cny": 0.5600237270399999,
               "llm_tokens": 48365.0,
               "ms": 263816.0
             },
             "baseline": {
-              "usd": 0.0021261120000000003,
+              "cny": 0.014174079999999999,
               "llm_tokens": 24182.0,
               "ms": 8861.0
             }
@@ -4192,12 +4398,12 @@
           {
             "index": 3,
             "fast": {
-              "usd": 0.11583779799999999,
+              "cny": 0.7893954912,
               "llm_tokens": 68222.0,
               "ms": 372111.0
             },
             "baseline": {
-              "usd": 0.002807532,
+              "cny": 0.018716879999999998,
               "llm_tokens": 30277.0,
               "ms": 12134.0
             }
@@ -4205,12 +4411,12 @@
           {
             "index": 4,
             "fast": {
-              "usd": 0.115976314,
+              "cny": 0.7903263187199999,
               "llm_tokens": 68222.0,
               "ms": 373271.0
             },
             "baseline": {
-              "usd": 0.0037812,
+              "cny": 0.025207999999999998,
               "llm_tokens": 41757.0,
               "ms": 16481.0
             }
@@ -4218,12 +4424,12 @@
           {
             "index": 5,
             "fast": {
-              "usd": 0.11632093,
+              "cny": 0.7926314822399999,
               "llm_tokens": 68708.0,
               "ms": 376574.0
             },
             "baseline": {
-              "usd": 0.004642608,
+              "cny": 0.030950719999999998,
               "llm_tokens": 50384.0,
               "ms": 20552.0
             }
@@ -4231,12 +4437,12 @@
           {
             "index": 6,
             "fast": {
-              "usd": 0.159465986,
+              "cny": 1.0866386704,
               "llm_tokens": 93829.0,
               "ms": 513461.0
             },
             "baseline": {
-              "usd": 0.005527452,
+              "cny": 0.036849679999999996,
               "llm_tokens": 59205.0,
               "ms": 25646.0
             }
@@ -4244,12 +4450,12 @@
           {
             "index": 7,
             "fast": {
-              "usd": 0.159639824,
+              "cny": 1.0878068617599999,
               "llm_tokens": 93829.0,
               "ms": 514758.0
             },
             "baseline": {
-              "usd": 0.007140156,
+              "cny": 0.04760104,
               "llm_tokens": 74930.0,
               "ms": 32097.0
             }
@@ -4257,12 +4463,12 @@
           {
             "index": 8,
             "fast": {
-              "usd": 0.160122752,
+              "cny": 1.09103631392,
               "llm_tokens": 94560.0,
               "ms": 519453.0
             },
             "baseline": {
-              "usd": 0.008095332,
+              "cny": 0.05396888,
               "llm_tokens": 83743.0,
               "ms": 36103.0
             }
@@ -4270,12 +4476,12 @@
           {
             "index": 9,
             "fast": {
-              "usd": 0.160810292,
+              "cny": 1.09562691168,
               "llm_tokens": 98780.0,
               "ms": 524019.0
             },
             "baseline": {
-              "usd": 0.008997936,
+              "cny": 0.059986239999999996,
               "llm_tokens": 91909.0,
               "ms": 41242.0
             }
@@ -4283,12 +4489,12 @@
           {
             "index": 10,
             "fast": {
-              "usd": 0.16196424199999998,
+              "cny": 1.10332460448,
               "llm_tokens": 112855.0,
               "ms": 529444.0
             },
             "baseline": {
-              "usd": 0.010136832,
+              "cny": 0.06757888,
               "llm_tokens": 106367.0,
               "ms": 47758.0
             }
@@ -4296,12 +4502,12 @@
           {
             "index": 11,
             "fast": {
-              "usd": 0.16210452199999997,
+              "cny": 1.10426728608,
               "llm_tokens": 112855.0,
               "ms": 530480.0
             },
             "baseline": {
-              "usd": 0.0111891,
+              "cny": 0.074594,
               "llm_tokens": 117965.0,
               "ms": 53183.0
             }
@@ -4309,12 +4515,12 @@
           {
             "index": 12,
             "fast": {
-              "usd": 0.16243649599999999,
+              "cny": 1.10648816736,
               "llm_tokens": 113344.0,
               "ms": 533910.0
             },
             "baseline": {
-              "usd": 0.011862804000000001,
+              "cny": 0.07908536,
               "llm_tokens": 126031.0,
               "ms": 57518.0
             }
@@ -4322,12 +4528,12 @@
           {
             "index": 13,
             "fast": {
-              "usd": 0.16266921199999998,
+              "cny": 1.10804665888,
               "llm_tokens": 113619.0,
               "ms": 535758.0
             },
             "baseline": {
-              "usd": 0.012636744000000002,
+              "cny": 0.08424496,
               "llm_tokens": 134304.0,
               "ms": 62562.0
             }
@@ -4335,12 +4541,12 @@
           {
             "index": 14,
             "fast": {
-              "usd": 0.16280810599999998,
+              "cny": 1.10898002656,
               "llm_tokens": 113619.0,
               "ms": 536802.0
             },
             "baseline": {
-              "usd": 0.013983816000000001,
+              "cny": 0.09322543999999999,
               "llm_tokens": 150013.0,
               "ms": 69250.0
             }
@@ -4348,12 +4554,12 @@
           {
             "index": 15,
             "fast": {
-              "usd": 0.16475017999999997,
+              "cny": 1.1219317987200002,
               "llm_tokens": 125983.0,
               "ms": 543312.0
             },
             "baseline": {
-              "usd": 0.016030848,
+              "cny": 0.10687231999999999,
               "llm_tokens": 162741.0,
               "ms": 75740.0
             }
@@ -4361,12 +4567,12 @@
           {
             "index": 16,
             "fast": {
-              "usd": 0.16559683999999997,
+              "cny": 1.12758655648,
               "llm_tokens": 131973.0,
               "ms": 547646.0
             },
             "baseline": {
-              "usd": 0.016716168,
+              "cny": 0.11144111999999999,
               "llm_tokens": 168873.0,
               "ms": 79386.0
             }
@@ -4374,12 +4580,12 @@
           {
             "index": 17,
             "fast": {
-              "usd": 0.16690428799999996,
+              "cny": 1.136307576,
               "llm_tokens": 146731.0,
               "ms": 554417.0
             },
             "baseline": {
-              "usd": 0.017639568,
+              "cny": 0.11759711999999999,
               "llm_tokens": 180144.0,
               "ms": 85013.0
             }
@@ -4387,12 +4593,12 @@
           {
             "index": 18,
             "fast": {
-              "usd": 0.16729569199999997,
+              "cny": 1.1389246908800001,
               "llm_tokens": 147380.0,
               "ms": 558279.0
             },
             "baseline": {
-              "usd": 0.018444408000000002,
+              "cny": 0.12296271999999998,
               "llm_tokens": 188613.0,
               "ms": 89717.0
             }
@@ -4400,12 +4606,12 @@
           {
             "index": 19,
             "fast": {
-              "usd": 0.16753165399999997,
+              "cny": 1.1405049635200002,
               "llm_tokens": 147657.0,
               "ms": 559866.0
             },
             "baseline": {
-              "usd": 0.019331352000000003,
+              "cny": 0.12887568,
               "llm_tokens": 197465.0,
               "ms": 93784.0
             }
@@ -4413,12 +4619,12 @@
           {
             "index": 20,
             "fast": {
-              "usd": 0.16767033799999997,
+              "cny": 1.1414369200000003,
               "llm_tokens": 147657.0,
               "ms": 560797.0
             },
             "baseline": {
-              "usd": 0.020278752000000004,
+              "cny": 0.13519167999999998,
               "llm_tokens": 208801.0,
               "ms": 98683.0
             }
@@ -4426,12 +4632,12 @@
           {
             "index": 21,
             "fast": {
-              "usd": 0.16780860199999997,
+              "cny": 1.1423660540800002,
               "llm_tokens": 147657.0,
               "ms": 561682.0
             },
             "baseline": {
-              "usd": 0.021244788000000004,
+              "cny": 0.14163191999999997,
               "llm_tokens": 220426.0,
               "ms": 104003.0
             }
@@ -4439,12 +4645,12 @@
           {
             "index": 22,
             "fast": {
-              "usd": 0.16907682199999996,
+              "cny": 1.1508254819200003,
               "llm_tokens": 157345.0,
               "ms": 566749.0
             },
             "baseline": {
-              "usd": 0.022439304000000004,
+              "cny": 0.14959535999999996,
               "llm_tokens": 230376.0,
               "ms": 108393.0
             }
@@ -4452,12 +4658,12 @@
           {
             "index": 23,
             "fast": {
-              "usd": 0.16930711399999995,
+              "cny": 1.1523677641600003,
               "llm_tokens": 157615.0,
               "ms": 568698.0
             },
             "baseline": {
-              "usd": 0.023221344000000005,
+              "cny": 0.15480895999999997,
               "llm_tokens": 238637.0,
               "ms": 112791.0
             }
@@ -4465,12 +4671,12 @@
           {
             "index": 24,
             "fast": {
-              "usd": 0.16944634399999994,
+              "cny": 1.1533033897600002,
               "llm_tokens": 157615.0,
               "ms": 569691.0
             },
             "baseline": {
-              "usd": 0.024877812000000006,
+              "cny": 0.16585207999999996,
               "llm_tokens": 254275.0,
               "ms": 119817.0
             }
@@ -4478,12 +4684,12 @@
           {
             "index": 25,
             "fast": {
-              "usd": 0.17189291599999995,
+              "cny": 1.1696185110400001,
               "llm_tokens": 182280.0,
               "ms": 578499.0
             },
             "baseline": {
-              "usd": 0.026679792000000008,
+              "cny": 0.17786527999999996,
               "llm_tokens": 271503.0,
               "ms": 127080.0
             }
@@ -4491,12 +4697,12 @@
           {
             "index": 26,
             "fast": {
-              "usd": 0.17225391199999995,
+              "cny": 1.1720335241600002,
               "llm_tokens": 182840.0,
               "ms": 581345.0
             },
             "baseline": {
-              "usd": 0.02773579200000001,
+              "cny": 0.18490527999999995,
               "llm_tokens": 282778.0,
               "ms": 131791.0
             }
@@ -4504,12 +4710,12 @@
           {
             "index": 27,
             "fast": {
-              "usd": 0.17239221799999996,
+              "cny": 1.1729629404800002,
               "llm_tokens": 182840.0,
               "ms": 582321.0
             },
             "baseline": {
-              "usd": 0.02868169200000001,
+              "cny": 0.19121127999999996,
               "llm_tokens": 294175.0,
               "ms": 136811.0
             }
@@ -4517,12 +4723,12 @@
           {
             "index": 28,
             "fast": {
-              "usd": 0.17280797599999995,
+              "cny": 1.1757423862400003,
               "llm_tokens": 183515.0,
               "ms": 586193.0
             },
             "baseline": {
-              "usd": 0.029547000000000007,
+              "cny": 0.19697999999999996,
               "llm_tokens": 302782.0,
               "ms": 140621.0
             }
@@ -4530,12 +4736,12 @@
           {
             "index": 29,
             "fast": {
-              "usd": 0.17303430199999995,
+              "cny": 1.1772582889600003,
               "llm_tokens": 183783.0,
               "ms": 587697.0
             },
             "baseline": {
-              "usd": 0.030336540000000006,
+              "cny": 0.20224359999999997,
               "llm_tokens": 311062.0,
               "ms": 144950.0
             }
@@ -4543,12 +4749,12 @@
           {
             "index": 30,
             "fast": {
-              "usd": 0.22513639799999996,
+              "cny": 1.5323178435200002,
               "llm_tokens": 216496.0,
               "ms": 749628.0
             },
             "baseline": {
-              "usd": 0.03139652400000001,
+              "cny": 0.20931015999999997,
               "llm_tokens": 324293.0,
               "ms": 150812.0
             }
@@ -4556,12 +4762,12 @@
           {
             "index": 31,
             "fast": {
-              "usd": 0.22527545999999996,
+              "cny": 1.5332523401600002,
               "llm_tokens": 216496.0,
               "ms": 750695.0
             },
             "baseline": {
-              "usd": 0.03233145600000001,
+              "cny": 0.21554303999999996,
               "llm_tokens": 335507.0,
               "ms": 155052.0
             }
@@ -4569,12 +4775,12 @@
           {
             "index": 32,
             "fast": {
-              "usd": 0.22571531999999994,
+              "cny": 1.5361924233600002,
               "llm_tokens": 217158.0,
               "ms": 754903.0
             },
             "baseline": {
-              "usd": 0.033135828000000006,
+              "cny": 0.22090551999999997,
               "llm_tokens": 343777.0,
               "ms": 158993.0
             }
@@ -4582,12 +4788,12 @@
           {
             "index": 33,
             "fast": {
-              "usd": 0.22594771199999994,
+              "cny": 1.5377488176000003,
               "llm_tokens": 217428.0,
               "ms": 756474.0
             },
             "baseline": {
-              "usd": 0.03404767200000001,
+              "cny": 0.22698447999999996,
               "llm_tokens": 352649.0,
               "ms": 163110.0
             }
@@ -4595,12 +4801,12 @@
           {
             "index": 34,
             "fast": {
-              "usd": 0.22608656399999993,
+              "cny": 1.5386819030400003,
               "llm_tokens": 217428.0,
               "ms": 757556.0
             },
             "baseline": {
-              "usd": 0.03533572800000001,
+              "cny": 0.23557151999999995,
               "llm_tokens": 369915.0,
               "ms": 169677.0
             }
@@ -4608,12 +4814,12 @@
           {
             "index": 35,
             "fast": {
-              "usd": 0.22660945799999993,
+              "cny": 1.5421756067200003,
               "llm_tokens": 218381.0,
               "ms": 762254.0
             },
             "baseline": {
-              "usd": 0.03638950800000001,
+              "cny": 0.24259671999999996,
               "llm_tokens": 379520.0,
               "ms": 173599.0
             }
@@ -4621,12 +4827,12 @@
           {
             "index": 36,
             "fast": {
-              "usd": 0.22684199399999994,
+              "cny": 1.5437329206400003,
               "llm_tokens": 218654.0,
               "ms": 763949.0
             },
             "baseline": {
-              "usd": 0.037164048000000005,
+              "cny": 0.24776031999999995,
               "llm_tokens": 387777.0,
               "ms": 178104.0
             }
@@ -4634,12 +4840,12 @@
           {
             "index": 37,
             "fast": {
-              "usd": 0.22794386399999994,
+              "cny": 1.5510834000000004,
               "llm_tokens": 229967.0,
               "ms": 769350.0
             },
             "baseline": {
-              "usd": 0.038975736000000004,
+              "cny": 0.25983823999999994,
               "llm_tokens": 412911.0,
               "ms": 185182.0
             }
@@ -4647,12 +4853,12 @@
           {
             "index": 38,
             "fast": {
-              "usd": 0.22854293399999995,
+              "cny": 1.5550850064000004,
               "llm_tokens": 231008.0,
               "ms": 775393.0
             },
             "baseline": {
-              "usd": 0.039981048000000005,
+              "cny": 0.26654031999999994,
               "llm_tokens": 422172.0,
               "ms": 189046.0
             }
@@ -4660,12 +4866,12 @@
           {
             "index": 39,
             "fast": {
-              "usd": 0.22877519999999996,
+              "cny": 1.5566405539200003,
               "llm_tokens": 231278.0,
               "ms": 776954.0
             },
             "baseline": {
-              "usd": 0.040863192000000007,
+              "cny": 0.27242127999999993,
               "llm_tokens": 431005.0,
               "ms": 193149.0
             }
@@ -4673,12 +4879,12 @@
           {
             "index": 40,
             "fast": {
-              "usd": 0.22891434599999996,
+              "cny": 1.5575756150400004,
               "llm_tokens": 231278.0,
               "ms": 777919.0
             },
             "baseline": {
-              "usd": 0.04223426400000001,
+              "cny": 0.28156175999999994,
               "llm_tokens": 443181.0,
               "ms": 198928.0
             }
@@ -4686,12 +4892,12 @@
           {
             "index": 41,
             "fast": {
-              "usd": 0.23052645599999996,
+              "cny": 1.5683276720000003,
               "llm_tokens": 249125.0,
               "ms": 785690.0
             },
             "baseline": {
-              "usd": 0.04330095600000001,
+              "cny": 0.28867303999999994,
               "llm_tokens": 457265.0,
               "ms": 204561.0
             }
@@ -4699,12 +4905,12 @@
           {
             "index": 42,
             "fast": {
-              "usd": 0.23237234999999995,
+              "cny": 1.5806382620800004,
               "llm_tokens": 266150.0,
               "ms": 793461.0
             },
             "baseline": {
-              "usd": 0.044639604000000006,
+              "cny": 0.2975973599999999,
               "llm_tokens": 467063.0,
               "ms": 210477.0
             }
@@ -4712,12 +4918,12 @@
           {
             "index": 43,
             "fast": {
-              "usd": 0.23380365599999994,
+              "cny": 1.5901871363200004,
               "llm_tokens": 278589.0,
               "ms": 800113.0
             },
             "baseline": {
-              "usd": 0.04624016400000001,
+              "cny": 0.30826775999999995,
               "llm_tokens": 483271.0,
               "ms": 214372.0
             }
@@ -4725,12 +4931,12 @@
           {
             "index": 44,
             "fast": {
-              "usd": 0.23490997199999994,
+              "cny": 1.5975673788800004,
               "llm_tokens": 290133.0,
               "ms": 805844.0
             },
             "baseline": {
-              "usd": 0.04730203200000001,
+              "cny": 0.31534687999999994,
               "llm_tokens": 494841.0,
               "ms": 218886.0
             }
@@ -4738,12 +4944,12 @@
           {
             "index": 45,
             "fast": {
-              "usd": 0.23521175999999994,
+              "cny": 1.5995870582400005,
               "llm_tokens": 290477.0,
               "ms": 808257.0
             },
             "baseline": {
-              "usd": 0.04806727200000001,
+              "cny": 0.3204484799999999,
               "llm_tokens": 503115.0,
               "ms": 223335.0
             }
@@ -4751,12 +4957,12 @@
           {
             "index": 46,
             "fast": {
-              "usd": 0.23544415199999993,
+              "cny": 1.6011434524800006,
               "llm_tokens": 290747.0,
               "ms": 809796.0
             },
             "baseline": {
-              "usd": 0.04895151600000001,
+              "cny": 0.32634343999999993,
               "llm_tokens": 511943.0,
               "ms": 228306.0
             }
@@ -4764,12 +4970,12 @@
           {
             "index": 47,
             "fast": {
-              "usd": 0.23558338199999992,
+              "cny": 1.6020790780800005,
               "llm_tokens": 290747.0,
               "ms": 810646.0
             },
             "baseline": {
-              "usd": 0.049945416000000006,
+              "cny": 0.33296943999999995,
               "llm_tokens": 523323.0,
               "ms": 233020.0
             }
@@ -4777,12 +4983,12 @@
           {
             "index": 48,
             "fast": {
-              "usd": 0.23801017199999994,
+              "cny": 1.6182622768000006,
               "llm_tokens": 310417.0,
               "ms": 818287.0
             },
             "baseline": {
-              "usd": 0.052249380000000005,
+              "cny": 0.34832919999999995,
               "llm_tokens": 542904.0,
               "ms": 239979.0
             }
@@ -4790,12 +4996,12 @@
           {
             "index": 49,
             "fast": {
-              "usd": 0.23837503199999993,
+              "cny": 1.6206993449600007,
               "llm_tokens": 313971.0,
               "ms": 820451.0
             },
             "baseline": {
-              "usd": 0.052529112,
+              "cny": 0.35019407999999996,
               "llm_tokens": 546475.0,
               "ms": 241715.0
             }
@@ -4803,24 +5009,24 @@
           {
             "index": 50,
             "fast": {
-              "usd": 0.23851363199999992,
+              "cny": 1.6216307369600007,
               "llm_tokens": 313971.0,
               "ms": 821282.0
             },
             "baseline": {
-              "usd": 0.05331774,
+              "cny": 0.3554516,
               "llm_tokens": 557050.0,
               "ms": 245709.0
             }
           }
         ],
         "break_even": {
-          "usd": null,
+          "cny": null,
           "llm_tokens": 11,
           "ms": null
         },
         "stays_below": {
-          "usd": null,
+          "cny": null,
           "llm_tokens": true,
           "ms": null
         },

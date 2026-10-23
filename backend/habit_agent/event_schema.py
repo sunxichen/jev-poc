@@ -58,8 +58,17 @@ class TokenUsageData(_Model):
     cached_tokens: int
 
 
+class CostCnyData(_Model):
+    """按单价表估算的费用（元）：大模型、Jev 与合计。DeepSeek 不返回金额，这里是按 token 估算的。"""
+
+    llm: float
+    jev: float
+    total: float
+
+
 class CostData(_Model):
-    """单次成本（`PerRequestCost.to_dict()`）。"""
+    """一次计量（`PerRequestCost.to_dict()`）加估算费用 `cny`。请求的单次成本按慢通道模型计价，
+    技能工坊（`forge_finished`）按 forge 模型计价，与评测报告同一个计价函数。"""
 
     llm_calls: int
     llm_tokens: TokenUsageData
@@ -72,6 +81,7 @@ class CostData(_Model):
     jev_ms: int
     clarifications: int
     superfluous_clarifications: int
+    cny: CostCnyData
 
 
 class SkillStatsData(_Model):
@@ -439,13 +449,13 @@ class EvalStartedData(_Model):
 
 class EvalCaseCostData(_Model):
     """一条用例的单次成本（DESIGN 16，不含技能工坊）：大模型 token = 输入 + 输出，缓存命中
-    部分单列；Jev 按输入 token 单列；`usd` 按单价表估算。"""
+    部分单列；Jev 按输入 token 单列；`cny` 是按单价表估算的费用（元）。"""
 
     llm_tokens: int
     llm_cached_tokens: int
     jev_input_tokens: int
     ms: int
-    usd: float
+    cny: float
 
 
 class EvalForgeData(_Model):
@@ -458,26 +468,28 @@ class EvalForgeData(_Model):
     llm_tokens: int
     jev_input_tokens: int
     ms: int
-    usd: float
+    cny: float
+    """学习费用（元），按 forge 模型计价。"""
 
 
 class EvalTotalsData(_Model):
-    """一组的累计总账（DESIGN 16：慢通道 + 快通道 + 技能工坊 + 决策后端）。`usd` / `llm_tokens` /
-    `ms` 与 report.json 逐条明细的 `cumulative` 同口径（含学习），回本点按它们比较；
+    """一组的累计总账（DESIGN 16：慢通道 + 快通道 + 技能工坊 + 决策后端）。
+    `cny`（元）/ `llm_tokens` / `ms` 与 report.json 逐条明细的 `cumulative` 同口径（含学习），
+    回本点按它们比较；
     `learning_*` 是其中技能工坊的部分；`jev_input_tokens` 是请求内与学习的 Jev 输入 token 之和。"""
 
-    usd: float
+    cny: float
     llm_tokens: int
     ms: int
     jev_input_tokens: int
-    learning_usd: float
+    learning_cny: float
     learning_llm_tokens: int
     learning_ms: int
 
 
 class EvalLaneSummaryData(_Model):
     """一组到目前为止的汇总指标，口径同 report.json 的 summary（定义见报告的 definitions）。
-    分母为 0 时比率为空。`mean_*` 是单次成本的平均值。"""
+    分母为 0 时比率为空。`mean_*` 是单次成本的平均值（`mean_cny` 单位元）。"""
 
     cases: int
     checked: int
@@ -497,7 +509,7 @@ class EvalLaneSummaryData(_Model):
     trap_rejection_rate: float | None
     mean_llm_tokens: float | None
     mean_ms: float | None
-    mean_usd: float | None
+    mean_cny: float | None
     forge_runs: int
 
 
@@ -541,9 +553,9 @@ class EvalTargetData(_Model):
 
 
 class EvalAxesData(_Model):
-    """按三个口径分别给出的回本点（用例序号，未回本为空）。"""
+    """按三个口径分别给出的回本点（用例序号，未回本为空）：费用（元）、大模型 token、耗时。"""
 
-    usd: int | None
+    cny: int | None
     llm_tokens: int | None
     ms: int | None
 
@@ -551,7 +563,7 @@ class EvalAxesData(_Model):
 class EvalStaysBelowData(_Model):
     """回本之后是否一直低于基线（未回本为空）。"""
 
-    usd: bool | None
+    cny: bool | None
     llm_tokens: bool | None
     ms: bool | None
 
