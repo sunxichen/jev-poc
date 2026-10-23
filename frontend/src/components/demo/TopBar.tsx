@@ -62,7 +62,7 @@ export function TopBar({
 
   return (
     <header className="flex items-center gap-4 border-b border-line px-5 py-3">
-      <div className="w-[13.5rem] shrink-0 text-title text-ink">HabitAgent</div>
+      <div className="w-[calc(var(--script-width)_-_4rem)] shrink-0 text-title text-ink">HabitAgent</div>
       <form className="flex min-w-0 flex-1 items-center gap-3" onSubmit={submit}>
         <label className="flex min-w-0 flex-1 items-center rounded-md border border-line-soft bg-ivory px-3 py-2">
           <input

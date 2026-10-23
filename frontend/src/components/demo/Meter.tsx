@@ -15,12 +15,12 @@ export function MeterPanel({
   const saved = savings(request, reference)
   const pruning = pruningSummary(request)
   return (
-    <section className="mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-6 border-t border-line pt-5">
+    <section className="mt-2 grid grid-cols-1 gap-6 border-t border-line pt-5 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <div>
         <SectionTitle>本次计量</SectionTitle>
         {cards ? (
           <motion.div
-            className="mt-3 grid grid-cols-4 gap-3"
+            className="mt-3 grid grid-cols-2 gap-3 @xl:grid-cols-4 @3xl:grid-cols-2 @5xl:grid-cols-4"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.3 }}

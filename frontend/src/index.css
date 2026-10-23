@@ -110,6 +110,19 @@
     --sidebar-accent-foreground: #1b365d;
     --sidebar-border: #e8e6dc;
     --sidebar-ring: #2d5a8a;
+
+    /* 两侧栏随视口伸缩；三栏放不下时（见 App 的 THREE_COLUMNS_REM）技能进化收成抽屉 */
+    --script-width: clamp(14rem, 18vw, 20rem);
+    --evolution-width: clamp(16rem, 22vw, 26rem);
+    --auto-scale: 1;
+}
+
+/* 外接大屏上整体放大，字号档位在此基础上再乘 */
+@media (min-width: 1680px) {
+    :root { --auto-scale: 1.1; }
+}
+@media (min-width: 2240px) {
+    :root { --auto-scale: 1.25; }
 }
 
 @layer base {
@@ -118,7 +131,7 @@
   }
   html {
     @apply font-serif;
-    font-size: calc(16px * var(--ui-scale, 1));
+    font-size: calc(16px * var(--ui-scale, 1) * var(--auto-scale, 1));
   }
   body {
     @apply bg-background text-foreground text-body;

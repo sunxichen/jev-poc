@@ -10,6 +10,7 @@ import { TopBar } from "@/components/demo/TopBar"
 import { useDemoStream } from "@/hooks/useDemoStream"
 import { useEval } from "@/hooks/useEval"
 import { useScript } from "@/hooks/useScript"
+import { useViewportFitsRem } from "@/hooks/useViewportFitsRem"
 import { submitRequest } from "@/lib/api"
 import { currentRequest } from "@/lib/demo-view"
 import { laneDone } from "@/lib/eval-view"
@@ -18,12 +19,18 @@ import { verdict } from "@/lib/verdict"
 
 type View = "demo" | "eval"
 
+/** 剧本栏与技能进化栏取最小宽度（14 + 16rem）时，双通道至少还要留 38rem，否则技能进化收成抽屉。 */
+const THREE_COLUMNS_REM = 68
+
 export default function App() {
   const state = useDemoStream()
   const controls = useScript(state)
   const evals = useEval(state)
   const request = currentRequest(state)
   const [view, setView] = useState<View>("demo")
+  const wide = useViewportFitsRem(THREE_COLUMNS_REM)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const learning = state.evolution.runs.at(-1)?.status === "running"
 
   return (
     <MotionConfig reducedMotion="user">
@@ -50,15 +57,30 @@ export default function App() {
               </span>
             ) : null}
           </Tab>
+          {!wide && view === "demo" ? (
+            <span className="ml-auto">
+              <Tab active={drawerOpen} onClick={() => setDrawerOpen((open) => !open)}>
+                技能进化 {drawerOpen ? "›" : "‹"}
+                {learning ? <span className="ml-2 animate-pulse text-tiny text-brand">● 正在学习</span> : null}
+              </Tab>
+            </span>
+          ) : null}
         </nav>
         {view === "demo" ? (
-          <div className="flex min-h-0 flex-1">
+          <div className="relative flex min-h-0 flex-1">
             <ScriptPanel state={state} controls={controls} />
-            <main className="min-w-0 flex-1 overflow-y-auto">
+            <main className="@container min-w-0 flex-1 overflow-y-auto">
               <ClarificationPrompt state={state} controls={controls} />
               <Lanes state={state} request={request} />
             </main>
-            <EvolutionPanel state={state} />
+            {wide ? (
+              <EvolutionPanel state={state} className="w-(--evolution-width)" />
+            ) : drawerOpen ? (
+              <EvolutionPanel
+                state={state}
+                className="absolute inset-y-0 right-0 z-30 w-[min(24rem,92vw)] bg-paper shadow-[-8px_0_24px_rgba(20,20,19,0.08)]"
+              />
+            ) : null}
           </div>
         ) : (
           <div className="flex min-h-0 flex-1">

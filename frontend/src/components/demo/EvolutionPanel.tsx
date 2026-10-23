@@ -27,7 +27,7 @@ const HISTORY_LABELS: Record<HistoryEntry["kind"], string> = {
 }
 
 /** 技能进化：这次学习的每一步、技能的版本时间线、最近两个版本的 diff，以及历次学习记录。 */
-export function EvolutionPanel({ state }: { state: DemoState }) {
+export function EvolutionPanel({ state, className }: { state: DemoState; className?: string }) {
   const runs = state.evolution.runs
   const run = runs.at(-1) ?? null
   const upgrade = latestUpgrade(state.evolution)
@@ -36,7 +36,7 @@ export function EvolutionPanel({ state }: { state: DemoState }) {
   const [expanded, setExpanded] = useState(false)
 
   return (
-    <aside className="flex w-[22.5rem] shrink-0 flex-col gap-5 overflow-y-auto border-l border-line px-5 py-5">
+    <aside className={cn("flex shrink-0 flex-col gap-5 overflow-y-auto border-l border-line px-5 py-5", className)}>
       <SectionTitle>技能进化</SectionTitle>
       {run ? <RunCard run={run} /> : (
         <div className="text-small leading-relaxed text-stone">

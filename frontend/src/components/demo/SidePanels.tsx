@@ -52,7 +52,7 @@ export function ScriptPanel({ state, controls }: { state: DemoState; controls: S
   const enabled = action.enabled && !pending && step?.kind !== "answer"
 
   return (
-    <aside className="flex w-[17.5rem] shrink-0 flex-col gap-5 overflow-y-auto border-r border-line px-5 py-5">
+    <aside className="flex w-(--script-width) shrink-0 flex-col gap-5 overflow-y-auto border-r border-line px-5 py-5">
       <div className="flex items-baseline justify-between">
         <SectionTitle>剧本</SectionTitle>
         {script ? (

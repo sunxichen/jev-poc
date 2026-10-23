@@ -31,7 +31,11 @@ import { MeterPanel } from "@/components/demo/Meter"
 const FAST_IN: Transition = { duration: 0.16, ease: "easeOut" }
 const SLOW_IN: Transition = { duration: 0.8, ease: [0.16, 1, 0.3, 1] }
 
-const GRID = "grid grid-cols-[7.5rem_minmax(0,1fr)_minmax(0,1fr)]"
+// 按双通道区域自身的宽度（main 是 @container）收放，而不是按视口：两侧栏的宽度也在变
+const GRID =
+  "grid grid-cols-[4.5rem_minmax(0,1fr)_minmax(0,1fr)] @xl:grid-cols-[7.5rem_minmax(0,1fr)_minmax(0,1fr)]"
+const FAST_COL = "min-w-0 pr-3 @xl:pr-6"
+const SLOW_COL = "min-w-0 border-l border-line pl-3 @xl:pl-6"
 
 export function Lanes({ state, request }: { state: DemoState; request: RequestView | null }) {
   const reference = request ? slowReference(state, request) : null
@@ -39,15 +43,17 @@ export function Lanes({ state, request }: { state: DemoState; request: RequestVi
   const slowRunning = request?.phase === "slow" && reference?.own
 
   return (
-    <div className="flex flex-col px-6 pb-8">
+    <div className="flex flex-col px-3 pb-8 @xl:px-6">
       <div className={`${GRID} sticky top-0 z-10 bg-paper pt-5 pb-3`}>
         <div />
-        <LaneHeader
-          title="凭经验直接办"
-          totals={request ? fastTotals(request) : null}
-          note={request && !request.fast && request.phase !== "started" ? "这次没有可用的经验" : null}
-        />
-        <div className="border-l border-line pl-6">
+        <div className={FAST_COL}>
+          <LaneHeader
+            title="凭经验直接办"
+            totals={request ? fastTotals(request) : null}
+            note={request && !request.fast && request.phase !== "started" ? "这次没有可用的经验" : null}
+          />
+        </div>
+        <div className={SLOW_COL}>
           <LaneHeader
             title="从头想一遍"
             totals={reference ? slowTotals(reference.request.slow) : null}
@@ -107,7 +113,7 @@ function LaneHeader({
   return (
     <div className="min-w-0">
       <div className="flex flex-wrap items-baseline gap-x-3">
-        <span className="text-title whitespace-nowrap text-ink">{title}</span>
+        <span className="text-body text-ink @xl:text-title">{title}</span>
         {totals ? (
           <span className="text-small whitespace-nowrap text-ink-light">
             {formatSeconds(totals.ms)}
@@ -147,7 +153,7 @@ function StageRowView({
           {row.fastSteps} 步 对 {row.slowSteps} 步
         </div>
       </div>
-      <div className="min-w-0 pr-6">
+      <div className={FAST_COL}>
         <AnimatePresence initial={false}>
           {row.fast.map((item, index) => (
             <motion.div
@@ -164,7 +170,7 @@ function StageRowView({
         {fastMs !== null ? <div className="mt-1 text-tiny text-stone">{formatSeconds(fastMs)}</div> : null}
         {row.fast.length === 0 ? <div className="text-small text-pale">—</div> : null}
       </div>
-      <div className="min-w-0 border-l border-line pl-6">
+      <div className={SLOW_COL}>
         <AnimatePresence initial={false}>
           {row.slow.map((round) => (
             <motion.div
