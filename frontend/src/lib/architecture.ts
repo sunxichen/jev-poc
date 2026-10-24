@@ -337,7 +337,7 @@ export const ZONES: Zone[] = [
     note: "同步运行：学完再接下一条",
     noteAt: "inline",
     x0: 1,
-    y0: 76,
+    y0: 75.5,
     x1: 99,
     y1: 99.5,
   },
@@ -346,7 +346,7 @@ export const ZONES: Zone[] = [
 const W = 13.5
 const FAST_Y = 24
 const LOOP_Y = 60
-const FORGE_Y = 89
+const FORGE_Y = 90
 
 export const NODES: ArchNode[] = [
   {
@@ -503,7 +503,7 @@ export const NODES: ArchNode[] = [
     kind: "chip",
     x: 62,
     y: 64,
-    w: 9,
+    w: 11,
     decisions: ["D7"],
     detail: ["可选开关，默认关闭。裁剪发生在内容进入上下文之前，不影响 prompt cache。"],
   },
@@ -701,7 +701,7 @@ export const EDGES: ArchEdge[] = [
     to: { node: "match", side: "b", at: 0.3 },
     kind: "learn",
     mid: 42.5,
-    label: { text: "下次请求的选项", x: 9, y: 46 },
+    label: { text: "下次请求的选项", x: 7.5, y: 46 },
   },
 ]
 

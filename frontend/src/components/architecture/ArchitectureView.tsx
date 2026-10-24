@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw, X } from "lucide-rea
 import { useEffect, useRef, useState } from "react"
 
 import { BrainIcon, BRAIN_STYLES, Diagram } from "@/components/architecture/Diagram"
+import { useViewportFitsRem } from "@/hooks/useViewportFitsRem"
 import { ConfidenceBar, SectionTitle } from "@/components/demo/primitives"
 import {
   BRAINS,
@@ -19,12 +20,17 @@ import { cn } from "@/lib/utils"
 /** 自动播放时每一步停留的时间。 */
 const STEP_MS = 2600
 
+/** 右栏取最小宽度时，图至少还要 50rem 节点才不挤；不够就把右栏放到图下面，图上方显示当前一步的解说。 */
+const SIDE_BY_SIDE_REM = 68
+
 export function ArchitectureView() {
   const [routeId, setRouteId] = useState<string | null>(null)
   const [step, setStep] = useState(0)
   const [playing, setPlaying] = useState(false)
   const route = ROUTES.find((r) => r.id === routeId) ?? null
   const last = route ? route.steps.length - 1 : 0
+  const wide = useViewportFitsRem(SIDE_BY_SIDE_REM)
+  const current = route?.steps[step] ?? null
 
   useEffect(() => {
     if (!playing || !route) return
@@ -47,8 +53,8 @@ export function ArchitectureView() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1">
-      <section className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pt-3 pb-4">
+    <div className={cn("flex min-h-0 flex-1", !wide && "flex-col overflow-y-auto")}>
+      <section className={cn("flex min-w-0 flex-col gap-3 px-5 pt-3 pb-4", wide && "flex-1 overflow-y-auto")}>
         <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
           <h1 className="text-title text-ink">HabitAgent Harness：慢思考沉淀为快直觉</h1>
           <Legend />
@@ -110,10 +116,31 @@ export function ArchitectureView() {
           )}
         </div>
 
+        {!wide && route && current ? (
+          <div className="flex gap-2 rounded-md bg-tint px-3 py-2 text-small leading-relaxed text-warm">
+            <span className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-brand text-[0.625rem] text-ivory">
+              {step + 1}
+            </span>
+            <span className="min-w-0">
+              {current.text}
+              {current.outcome ? (
+                <span className={cn("ml-2 text-tiny", current.outcome.tone === "pass" ? "text-brand" : "text-ink")}>
+                  {current.outcome.tone === "pass" ? "✓" : "✕"} {current.outcome.decision} {current.outcome.label}
+                </span>
+              ) : null}
+            </span>
+          </div>
+        ) : null}
+
         <Diagram route={route} step={step} />
       </section>
 
-      <aside className="w-[clamp(15rem,23vw,25rem)] shrink-0 overflow-y-auto border-l border-line px-4 py-3">
+      <aside
+        className={cn(
+          "px-4 py-3",
+          wide ? "w-[clamp(15rem,23vw,25rem)] shrink-0 overflow-y-auto border-l border-line" : "border-t border-line px-5",
+        )}
+      >
         <AnimatePresence mode="wait">
           <motion.div
             key={route?.id ?? "intro"}
@@ -122,7 +149,7 @@ export function ArchitectureView() {
             exit={{ opacity: 0, transition: { duration: 0.1 } }}
             transition={{ duration: 0.25 }}
           >
-            {route ? <Narration route={route} step={step} onStep={go} /> : <Intro />}
+            {route ? <Narration route={route} step={step} onStep={go} follow={wide} /> : <Intro />}
           </motion.div>
         </AnimatePresence>
         <Summary />
@@ -222,12 +249,24 @@ function Intro() {
   )
 }
 
-function Narration({ route, step, onStep }: { route: Route; step: number; onStep: (index: number) => void }) {
+/** `follow`：解说在右栏时跟着当前一步滚动；放在图下面时不滚，否则整页会被拽离图。 */
+function Narration({
+  route,
+  step,
+  onStep,
+  follow,
+}: {
+  route: Route
+  step: number
+  onStep: (index: number) => void
+  follow: boolean
+}) {
   const list = useRef<HTMLOListElement>(null)
   useEffect(() => {
+    if (!follow) return
     const item = list.current?.children[step] as HTMLElement | undefined
     item?.scrollIntoView?.({ block: "nearest", behavior: "smooth" })
-  }, [step])
+  }, [step, follow])
   return (
     <div className="space-y-3">
       <div>

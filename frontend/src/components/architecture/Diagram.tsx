@@ -171,7 +171,7 @@ export function Diagram({ route, step }: { route: Route | null; step: number }) 
   return (
     <div
       ref={canvas}
-      className="@container relative min-h-[max(26rem,43vw)] w-full flex-1 select-none"
+      className="@container relative aspect-[17/10] min-h-[26rem] w-full shrink-0 select-none"
       onClick={() => setPinned(null)}
     >
       {ZONES.map((zone) => (
