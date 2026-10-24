@@ -113,7 +113,7 @@ function RunCard({ run }: { run: ForgeRun }) {
                   {stage.label}
                   {stage.id === "decide" && run.decisions.length > 0 ? (
                     <span className="ml-1.5">
-                      <InfoTip>
+                      <InfoTip align="end">
                         {run.decisions
                           .map(
                             (d) =>

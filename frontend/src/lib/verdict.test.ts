@@ -63,6 +63,21 @@ describe("结论横幅：数字来自计量事件", () => {
     ])
   })
 
+  it("命中之后改了环境：结论说环境变了，不带上一条请求的把握和决策细节", () => {
+    const script = hit(coldStart(), "req_0002")
+    script.emit("env_changed", {
+      scenario: "s1",
+      change_id: "rename_amount",
+      title: "把订单表的 amount 字段改名为 total_amount",
+      description: "orders 表的金额字段 amount 改名为 total_amount，指标口径同步更新；数据本身不变。",
+      changed: true,
+    })
+    const result = verdict(reduceEvents(script.events))
+    expect(result.headline).toBe("环境变了：把订单表的 amount 字段改名为 total_amount")
+    expect(result.confidence).toBeNull()
+    expect(result.details).toEqual([])
+  })
+
   it("冷启动：没有决策，也没有把握", () => {
     const result = verdict(reduceEvents(coldStart().events))
     expect(result.headline).toBe("第一次遇到，从头想了一遍")

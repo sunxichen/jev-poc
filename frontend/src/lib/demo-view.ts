@@ -8,6 +8,7 @@ import type {
   DecisionView,
   DemoState,
   EffectsView,
+  EnvChangeView,
   ParamView,
   RequestView,
   ScriptView,
@@ -382,10 +383,16 @@ export function currentRequest(state: DemoState): RequestView | null {
   return state.requests.at(-1) ?? null
 }
 
+/** 最近一次环境变化之后还没有新请求时，结论条说的是这次环境变化。 */
+export function pendingEnvChange(state: DemoState): EnvChangeView | null {
+  const env = state.envChanges.at(-1)
+  return env && env.afterRequests === state.requests.length && !state.busy.busy ? env : null
+}
+
 export function conclusion(state: DemoState): Conclusion {
   const request = currentRequest(state)
-  const env = state.envChanges.at(-1)
-  if (env && env.afterRequests === state.requests.length && !state.busy.busy) {
+  const env = pendingEnvChange(state)
+  if (env) {
     return {
       tone: "result",
       headline: `环境变了：${env.title}`,

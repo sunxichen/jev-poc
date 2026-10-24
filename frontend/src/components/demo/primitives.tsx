@@ -45,13 +45,23 @@ export function Confidence({
   )
 }
 
-/** ⓘ：悬停显示决策编号等细节，正文里不出现。 */
-export function InfoTip({ children }: { children: ReactNode }) {
+/**
+ * ⓘ：悬停显示决策编号等细节，正文里不出现。`align="end"` 时详情框右对齐图标，用在靠近屏幕
+ * 右边缘的位置。详情很长时框内可以滚动；框与图标之间用透明的上边距衔接，鼠标移进框里不会关掉。
+ */
+export function InfoTip({ children, align = "center" }: { children: ReactNode; align?: "center" | "end" }) {
   return (
     <span className="group relative inline-flex cursor-default text-tiny text-silver">
       ⓘ
-      <span className="pointer-events-none absolute top-5 left-1/2 z-20 hidden w-72 -translate-x-1/2 rounded-md border border-line bg-ivory p-2.5 font-mono text-tiny leading-relaxed whitespace-pre-wrap text-warm group-hover:block">
-        {children}
+      <span
+        className={cn(
+          "absolute top-full z-30 hidden pt-1.5 group-hover:block",
+          align === "end" ? "right-0" : "left-1/2 -translate-x-1/2",
+        )}
+      >
+        <span className="block max-h-[70vh] w-[min(30rem,calc(100vw-2rem))] overflow-y-auto rounded-md border border-line bg-ivory p-2.5 font-mono text-tiny leading-relaxed whitespace-pre-wrap text-warm shadow-sm">
+          {children}
+        </span>
       </span>
     </span>
   )

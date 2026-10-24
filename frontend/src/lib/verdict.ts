@@ -11,6 +11,7 @@ import {
   conclusion,
   currentRequest,
   formatPercent,
+  pendingEnvChange,
   savings,
   slowReference,
   visiblePreconditions,
@@ -27,7 +28,8 @@ export type Verdict = Conclusion & {
 export function verdict(state: DemoState): Verdict {
   const base = conclusion(state)
   const request = currentRequest(state)
-  if (!request || base.tone !== "result" || request.phase !== "done" || request.error) {
+  // 环境变化不经过 Jev：不能把上一条请求的把握和决策细节挂到环境变化的结论上
+  if (!request || base.tone !== "result" || request.phase !== "done" || request.error || pendingEnvChange(state)) {
     return { ...base, confidence: null, details: [] }
   }
   const details: string[] = []

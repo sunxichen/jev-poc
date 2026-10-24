@@ -40,7 +40,7 @@ export function ConclusionBar({ conclusion }: { conclusion: Verdict }) {
           </span>
           {conclusion.details.length > 0 ? (
             <span className="shrink-0">
-              <InfoTip>{[conclusion.detail, "", ...conclusion.details].join("\n")}</InfoTip>
+              <InfoTip align="end">{[conclusion.detail, "", ...conclusion.details].join("\n")}</InfoTip>
             </span>
           ) : null}
         </motion.div>
