@@ -634,7 +634,7 @@ export const EDGES: ArchEdge[] = [
     to: { node: "ask", side: "b" },
     kind: "flow",
     both: true,
-    label: { text: "缺参数时", x: 35.5, y: 12.4 },
+    label: { text: "缺参数时", x: 52, y: 7.5 },
   },
   {
     id: "fbMatch",

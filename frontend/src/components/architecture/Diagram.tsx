@@ -22,6 +22,8 @@ import {
 import { cn } from "@/lib/utils"
 
 type Rect = { x: number; y: number; w: number; h: number }
+
+const ZONE_TITLE_BG: Record<string, string> = { fast: "bg-tint", loop: "bg-ivory", forge: "bg-code" }
 type Layout = { w: number; h: number; rects: Map<string, Rect> }
 type Point = [number, number]
 
@@ -169,7 +171,7 @@ export function Diagram({ route, step }: { route: Route | null; step: number }) 
   return (
     <div
       ref={canvas}
-      className="@container relative min-h-[26rem] w-full flex-1 select-none"
+      className="@container relative min-h-[max(26rem,43vw)] w-full flex-1 select-none"
       onClick={() => setPinned(null)}
     >
       {ZONES.map((zone) => (
@@ -188,12 +190,6 @@ export function Diagram({ route, step }: { route: Route | null; step: number }) 
             height: `${zone.y1 - zone.y0}%`,
           }}
         >
-          <div className="flex items-baseline gap-2 px-2.5 pt-0.5 whitespace-nowrap">
-            <span className={cn("text-label tracking-[0.12em]", zone.id === "fast" ? "text-brand" : "text-olive")}>
-              {zone.label}
-            </span>
-            {zone.noteAt === "inline" ? <span className="truncate text-tiny text-stone">{zone.note}</span> : null}
-          </div>
           {zone.noteAt === "bottom" ? (
             <span className="absolute bottom-0.5 left-2.5 text-tiny whitespace-nowrap text-stone">{zone.note}</span>
           ) : null}
@@ -221,6 +217,28 @@ export function Diagram({ route, step }: { route: Route | null; step: number }) 
           ))}
         </svg>
       ) : null}
+
+      {/* 区域标题画在连线上面并带底色：穿过区域上沿的连线从标题后面走，不会划过文字 */}
+      {ZONES.map((zone) => (
+        <div
+          key={zone.id}
+          className="pointer-events-none absolute flex items-baseline gap-1 px-1.5 pt-0.5 whitespace-nowrap"
+          style={{ left: `${zone.x0}%`, top: `${zone.y0}%`, maxWidth: `${zone.x1 - zone.x0}%` }}
+        >
+          <span
+            className={cn(
+              "rounded-sm px-1 text-label tracking-[0.12em]",
+              ZONE_TITLE_BG[zone.id],
+              zone.id === "fast" ? "text-brand" : "text-olive",
+            )}
+          >
+            {zone.label}
+          </span>
+          {zone.noteAt === "inline" ? (
+            <span className={cn("truncate rounded-sm px-1 text-tiny text-stone", ZONE_TITLE_BG[zone.id])}>{zone.note}</span>
+          ) : null}
+        </div>
+      ))}
 
       {EDGES.filter((edge) => edge.label && (!edge.hidden || visited?.edges.has(edge.id))).map((edge) => (
         <span
@@ -388,7 +406,7 @@ function NodeView({
       ref={ref}
       title={user ? node.sub : undefined}
       className="absolute -translate-x-1/2 -translate-y-1/2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      style={{ left: `${node.x}%`, top: `${node.y}%`, width: `${node.w}%` }}
+      style={{ left: `${node.x}%`, top: `${node.y}%`, width: user ? "max-content" : `${node.w}%` }}
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
       onFocus={onEnter}
@@ -431,7 +449,14 @@ function NodeView({
             >
               <BrainIcon brain={node.brain} className="size-3" />
               {chip ? null : (
-                <span className={cn("text-[0.625rem]", node.brain ? BRAIN_STYLES[node.brain].icon : "text-stone")}>
+                <span
+                  className={cn(
+                    "text-[0.625rem]",
+                    node.brain ? BRAIN_STYLES[node.brain].icon : "text-stone",
+                    // 窄画布上节点只有 6rem 左右，判别点的文字标签会和右上角的阈值撞在一起，只留图标
+                    thresholds && "hidden @[60rem]:inline",
+                  )}
+                >
                   {node.brain ? BRAINS[node.brain].short : ""}
                 </span>
               )}
