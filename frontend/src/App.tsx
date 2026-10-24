@@ -1,6 +1,7 @@
 import { MotionConfig } from "framer-motion"
 import { useState } from "react"
 
+import { ArchitectureView } from "@/components/architecture/ArchitectureView"
 import { ClarificationPrompt } from "@/components/demo/ClarificationPrompt"
 import { ConclusionBar } from "@/components/demo/ConclusionBar"
 import { EvalPanel } from "@/components/demo/EvalPanel"
@@ -17,7 +18,7 @@ import { laneDone } from "@/lib/eval-view"
 import { cn } from "@/lib/utils"
 import { verdict } from "@/lib/verdict"
 
-type View = "demo" | "eval"
+type View = "arch" | "demo" | "eval"
 
 /** 剧本栏与技能进化栏取最小宽度（14 + 16rem）时，双通道至少还要留 38rem，否则技能进化收成抽屉。 */
 const THREE_COLUMNS_REM = 68
@@ -47,6 +48,9 @@ export default function App() {
         />
         <ConclusionBar conclusion={verdict(state)} />
         <nav className="flex items-center gap-1 border-b border-line px-5 py-1.5 text-small">
+          <Tab active={view === "arch"} onClick={() => setView("arch")}>
+            系统架构
+          </Tab>
           <Tab active={view === "demo"} onClick={() => setView("demo")}>
             演示
           </Tab>
@@ -83,10 +87,12 @@ export default function App() {
               />
             ) : null}
           </div>
-        ) : (
+        ) : view === "eval" ? (
           <div className="flex min-h-0 flex-1">
             <EvalPanel controls={evals} />
           </div>
+        ) : (
+          <ArchitectureView />
         )}
       </div>
     </MotionConfig>
