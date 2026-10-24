@@ -112,6 +112,7 @@ export interface CostData {
   jev_ms: number
   clarifications: number
   superfluous_clarifications: number
+  wait_ms: number
   cny: CostCnyData
 }
 

@@ -8,6 +8,9 @@
   回答由界面带上来）。
 - `SimulatedUser`：评测时的模拟用户。按评测集里的真实参数用自然语言作答。
 
+`WaitMeteredResponder` 包在任意回答方外面，把每次等回答的时长记进计量：这段时间属于用户
+（演示者打字、模拟用户作答），不算 agent 的耗时。
+
 多余反问（DESIGN 16）：对不缺参数的请求发起的反问。这里按"回答的内容是否已经出现在
 请求原文里"判断——回答里的信息请求本来就有，说明这次反问是多余的。
 """
@@ -21,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from habit_agent.llm import ToolSpec
+from habit_agent.metering import Clock, Meter, elapsed_ms
 
 ASK_USER_TOOL = "ask_user"
 """慢通道的反问工具名（DESIGN 7.2）。它不属于任何场景，由慢通道自己提供。"""
@@ -149,6 +153,22 @@ class SimulatedUser:
         asked = [key for key in self.truth if key in question]
         keys = asked or list(self.truth)
         return "、".join(str(self.truth[key]) for key in keys)
+
+
+@dataclass(frozen=True)
+class WaitMeteredResponder:
+    """把每次等回答的时长记为等待用户（`Meter.record_wait`），拿不到回答时也记。"""
+
+    inner: ClarificationResponder
+    meter: Meter
+    clock: Clock
+
+    def answer(self, question: str) -> str:
+        started = self.clock()
+        try:
+            return self.inner.answer(question)
+        finally:
+            self.meter.record_wait(elapsed_ms(self.clock, started))
 
 
 def is_superfluous(answer: str, request_text: str) -> bool:

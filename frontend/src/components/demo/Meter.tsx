@@ -40,6 +40,7 @@ export function MeterPanel({
                   <div className="text-tiny text-stone">{card.label}</div>
                   <div className="mt-1 text-title text-brand">{card.value}</div>
                   <div className="mt-0.5 text-tiny leading-snug text-stone">{card.sub}</div>
+                  {card.note ? <div className="mt-0.5 text-tiny leading-snug text-silver">{card.note}</div> : null}
                 </div>
               ),
             )}

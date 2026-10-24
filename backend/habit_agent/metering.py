@@ -1,5 +1,7 @@
 """单次计量：一条请求自身消耗的 token 与耗时（CONTEXT：单次成本）。
 
+耗时只计 agent 自己的处理时间：反问时等用户回答的时间单列为 `wait_ms`，不计入 `total_ms`。
+
 大模型 token 分输入、输出、缓存命中三项记录。`input_tokens` 是模型收到的全部输入
 token（含缓存命中部分），`cached_tokens` 是其中命中缓存的部分，单列以便按不同单价计费。
 """
@@ -45,6 +47,7 @@ class PerRequestCost:
     tool_calls: int
     tool_ms: int
     total_ms: int
+    """端到端耗时，已扣除 `wait_ms`。"""
     jev_calls: int = 0
     jev_input_tokens: int = 0
     jev_ms: int = 0
@@ -52,6 +55,8 @@ class PerRequestCost:
     """反问次数（DESIGN 16）。"""
     superfluous_clarifications: int = 0
     """其中对不缺参数的请求发起的多余反问数。"""
+    wait_ms: int = 0
+    """反问时等用户回答的时长（拿到回答、被取消或等超时都算）。旧数据没有这一项，读回为 0。"""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -81,6 +86,7 @@ class Meter:
         self._jev_ms = 0
         self._clarifications = 0
         self._superfluous_clarifications = 0
+        self._wait_ms = 0
 
     def record_llm(self, usage: TokenUsage, latency_ms: int) -> None:
         self._llm_calls += 1
@@ -102,17 +108,23 @@ class Meter:
         if superfluous:
             self._superfluous_clarifications += 1
 
-    def snapshot(self, total_ms: int) -> PerRequestCost:
+    def record_wait(self, latency_ms: int) -> None:
+        """一次等用户回答反问的时长。"""
+        self._wait_ms += latency_ms
+
+    def snapshot(self, wall_ms: int) -> PerRequestCost:
+        """`wall_ms`：请求开始到现在的墙钟耗时；`total_ms` 从中扣除等待用户的时长。"""
         return PerRequestCost(
             llm_calls=self._llm_calls,
             llm_tokens=self._llm_tokens,
             llm_ms=self._llm_ms,
             tool_calls=self._tool_calls,
             tool_ms=self._tool_ms,
-            total_ms=total_ms,
+            total_ms=max(0, wall_ms - self._wait_ms),
             jev_calls=self._jev_calls,
             jev_input_tokens=self._jev_input_tokens,
             jev_ms=self._jev_ms,
             clarifications=self._clarifications,
             superfluous_clarifications=self._superfluous_clarifications,
+            wait_ms=self._wait_ms,
         )

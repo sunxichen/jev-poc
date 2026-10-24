@@ -8,15 +8,23 @@ S1 场景与事实提供器、技能脚本执行器、决策客户端和账本�
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from habit_agent.agent import Request
-from habit_agent.clarification import ASK_USER_TOOL, PrefilledResponder, SimulatedUser
+from habit_agent.clarification import (
+    ASK_USER_TOOL,
+    ClarificationError,
+    ClarificationResponder,
+    PrefilledResponder,
+    SimulatedUser,
+)
 from habit_agent.fast_path import NOT_STATED
+from habit_agent.metering import PerRequestCost
 from habit_agent.settings import AgentConfig
 from tests.conftest import HarnessFactory
 from tests.support.fake_decisions import DecisionStep, ScriptedDecisions, choice, noul
-from tests.support.fake_llm import Step, answer, call_tool
+from tests.support.fake_llm import FakeClock, Step, answer, call_tool
 from tests.support.fast_path_steps import enums, match, verified
 from tests.support.harness import AgentHarness
 from tests.support.s1_scripts import s1_cold_start_script
@@ -58,6 +66,27 @@ def learned(
 
 def events(harness: AgentHarness, type_: str) -> list[dict[str, Any]]:
     return [event.data for event in harness.events if event.type == type_]
+
+
+@dataclass
+class SlowTypist:
+    """演示者打字要花时间：回答前把假时钟推进 `typing_ms`。`gives_up` 时打完字仍拿不到回答。"""
+
+    inner: ClarificationResponder
+    clock: FakeClock
+    typing_ms: int
+    gives_up: bool = False
+
+    def answer(self, question: str) -> str:
+        self.clock.advance_ms(self.typing_ms)
+        if self.gives_up:
+            raise ClarificationError("演示者取消了这次反问")
+        return self.inner.answer(question)
+
+
+def agent_ms(cost: dict[str, Any]) -> int:
+    """假时钟只在模型、决策后端和工具调用时前进，agent 自己的耗时就是这三项之和。"""
+    return int(cost["llm_ms"] + cost["jev_ms"] + cost["tool_ms"])
 
 
 def filler_prompts(harness: AgentHarness) -> list[str]:
@@ -208,7 +237,102 @@ def test_an_exhausted_demo_responder_falls_back(harness_factory: HarnessFactory)
     assert result.cost.clarifications == 0
 
 
+def test_fast_path_cost_excludes_the_time_spent_waiting_for_the_answer(
+    harness_factory: HarnessFactory,
+) -> None:
+    harness = learned(
+        harness_factory,
+        [answer('{"dept": null}'), answer('{"dept": "华东"}')],
+        [match(SKILL), enums(TRUTH, dept=0.4), enums(TRUTH, dept=0.4), verified()],
+    )
+    typist = SlowTypist(SimulatedUser(TRUTH), harness.clock, typing_ms=18_000)
+
+    started = harness.clock()
+    result = harness.agent.handle(MISSING_DEPT_REQUEST, clarify=typist)
+    wall_ms = round((harness.clock() - started) * 1000)
+
+    assert result.path == "fast_hit"
+    cost = events(harness, "metrics_updated")[-1]["cost"]
+    assert cost["wait_ms"] == 18_000
+    assert cost["total_ms"] == wall_ms - 18_000 == agent_ms(cost)
+    assert (result.cost.wait_ms, result.cost.total_ms) == (18_000, wall_ms - 18_000)
+
+
+def test_a_cancelled_fast_path_clarification_still_counts_as_waiting(
+    harness_factory: HarnessFactory,
+) -> None:
+    harness = learned(
+        harness_factory,
+        [answer('{"dept": null}'), *s1_cold_start_script(TRUTH)],
+        [match(SKILL), enums(TRUTH, dept=0.4), *SKIP_FORGE],
+    )
+    typist = SlowTypist(SimulatedUser(TRUTH), harness.clock, typing_ms=7_000, gives_up=True)
+
+    result = harness.agent.handle(MISSING_DEPT_REQUEST, clarify=typist)
+
+    assert result.fallback_reason == "param_missing"
+    cost = events(harness, "metrics_updated")[-1]["cost"]
+    assert cost["wait_ms"] == 7_000
+    assert cost["total_ms"] == agent_ms(cost)
+
+
 # ---------------------------------------------------------------- 慢通道反问
+
+
+def test_slow_path_cost_excludes_the_time_spent_waiting_for_the_answer(
+    harness_factory: HarnessFactory,
+) -> None:
+    harness = harness_factory(
+        [
+            call_tool(ASK_USER_TOOL, {"question": "请问是哪个部门？"}),
+            *s1_cold_start_script(TRUTH),
+        ],
+        decisions=ScriptedDecisions([{"D5": noul(0.2)}]),
+    )
+    typist = SlowTypist(SimulatedUser(TRUTH), harness.clock, typing_ms=12_500)
+
+    result = harness.agent.handle(MISSING_DEPT_REQUEST, clarify=typist)
+
+    assert result.path == "slow"
+    assert result.cost.clarifications == 1
+    cost = events(harness, "metrics_updated")[-1]["cost"]
+    assert cost["wait_ms"] == 12_500
+    assert cost["total_ms"] == agent_ms(cost) > 0
+    assert result.cost.wait_ms == 12_500
+
+
+def test_requests_without_clarification_wait_nothing(harness_factory: HarnessFactory) -> None:
+    harness = harness_factory(
+        s1_cold_start_script(TRUTH) + [forge_reply(s1_skill(TRUTH))],
+        decisions=ScriptedDecisions([{"D5": noul(0.9)}]),
+    )
+
+    result = harness.agent.handle(COMPLETE_REQUEST, clarify=SimulatedUser(TRUTH))
+
+    cost = events(harness, "metrics_updated")[-1]["cost"]
+    assert cost["wait_ms"] == 0 and result.cost.wait_ms == 0
+    assert cost["total_ms"] == agent_ms(cost)
+
+
+def test_a_cost_recorded_before_waits_were_metered_reads_back_with_no_wait() -> None:
+    old = {
+        "llm_calls": 1,
+        "llm_tokens": {"input_tokens": 900, "output_tokens": 150, "cached_tokens": 0},
+        "llm_ms": 600,
+        "tool_calls": 2,
+        "tool_ms": 50,
+        "total_ms": 18_900,
+        "jev_calls": 3,
+        "jev_input_tokens": 190,
+        "jev_ms": 980,
+        "clarifications": 1,
+        "superfluous_clarifications": 0,
+    }
+
+    cost = PerRequestCost.from_dict(old)
+
+    assert (cost.total_ms, cost.wait_ms) == (18_900, 0)
+    assert PerRequestCost.from_dict(cost.to_dict()) == cost
 
 
 def test_slow_path_asks_the_user_when_the_library_is_empty(

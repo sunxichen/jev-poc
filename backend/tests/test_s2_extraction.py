@@ -428,7 +428,7 @@ def test_the_sub_call_uses_the_configured_script_model_and_is_metered(s2: S2Scen
 
     assert result.ok and result.output == "{}"
     assert llm.models == ["deepseek-flash"] and llm.prompts == ["抽取字段"]
-    cost = meter.snapshot(total_ms=0)
+    cost = meter.snapshot(wall_ms=0)
     assert cost.llm_calls == 1 and cost.llm_tokens.input_tokens == 7
     # 子调用经宿主执行，也计一次工具调用
     assert cost.tool_calls == 1

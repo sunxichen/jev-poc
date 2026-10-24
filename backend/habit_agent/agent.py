@@ -15,7 +15,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
-from habit_agent.clarification import ClarificationResponder
+from habit_agent.clarification import ClarificationResponder, WaitMeteredResponder
 from habit_agent.decision import DecisionClient, WallClock, utc_now
 from habit_agent.events import EventBus, EventType
 from habit_agent.executor import SkillExecutor
@@ -154,6 +154,8 @@ class HabitAgent:
         emit("request_received", {"text": request.text, "scenario": request.scenario})
 
         meter = Meter()
+        if clarify is not None:
+            clarify = WaitMeteredResponder(clarify, meter, self._clock)
         today = self._today()
         facts = self._scenarios.facts(request.text, today)
 

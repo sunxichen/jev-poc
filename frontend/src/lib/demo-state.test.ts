@@ -312,6 +312,29 @@ describe("反问：问题和回答出现在对应通道", () => {
     })
   })
 
+  it("等演示者回答的时间不算进耗时：耗时卡片另注等待，节省条按扣除后的耗时对比", () => {
+    const script = new EventScript()
+    coldStart(script).learn()
+    clarifiedHit(script, "req_0002", "monthly_dept_sales_table", 18_000)
+    const state = reduceEvents(script.events)
+    const request = current(state)
+
+    const saved = savings(request, slowReference(state, request))!
+    expect(saved.fast.ms).toBe(3400)
+    expect(Math.round(saved.timeSaved * 100)).toBe(90)
+    expect(meterCards(request)![2]).toEqual({
+      label: "耗时",
+      value: "3.4s",
+      sub: "Jev 1.3s · 工具 0.0s",
+      note: "另等待用户 18.0 秒",
+    })
+  })
+
+  it("没有等待时耗时卡片不带附注", () => {
+    const state = reduceEvents(clarifiedHit(new EventScript(), "req_0002").script.events)
+    expect(meterCards(current(state))![2]).not.toHaveProperty("note")
+  })
+
   it("慢通道的 ask_user 一轮归到理解请求阶段，并对上回答", () => {
     const state = reduceEvents(slowClarified(new EventScript(), "req_0001").events)
     const request = current(state)

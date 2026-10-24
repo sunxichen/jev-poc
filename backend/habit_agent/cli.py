@@ -46,6 +46,7 @@ from habit_agent.events import Event, EventBus
 from habit_agent.library import SkillLibrary
 from habit_agent.llm import LLMError
 from habit_agent.llm.deepseek import DeepSeekClient
+from habit_agent.metering import PerRequestCost
 from habit_agent.scenarios import ScenarioSet
 from habit_agent.scenarios.s1_report import S1Scenario
 from habit_agent.scenarios.s2_documents import S2Scenario
@@ -335,6 +336,7 @@ def _print_result(result: RequestResult) -> None:
         f"（缓存命中 {tokens.cached_tokens}）· 输出 {tokens.output_tokens}"
         f" · 模型耗时 {cost.llm_ms} ms · 工具 {cost.tool_calls} 次 {cost.tool_ms} ms"
         f" · Jev {cost.jev_calls} 次 {cost.jev_ms} ms · 总耗时 {cost.total_ms} ms"
+        f"{_wait_note(cost)}"
     )
     if cost.clarifications:
         print(
@@ -373,8 +375,12 @@ def _print_comparison(results: list[RequestResult]) -> None:
         print(
             f"第 {index} 条：{result.path}{reason} · 检查 {verdict} · 大模型 {cost.llm_calls} 次"
             f" {tokens} token · Jev {cost.jev_calls} 次 {cost.jev_ms} ms"
-            f" · 总耗时 {cost.total_ms} ms"
+            f" · 总耗时 {cost.total_ms} ms{_wait_note(cost)}"
         )
+
+
+def _wait_note(cost: PerRequestCost) -> str:
+    return f"（另等待用户 {cost.wait_ms} ms）" if cost.wait_ms else ""
 
 
 if __name__ == "__main__":

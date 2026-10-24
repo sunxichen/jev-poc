@@ -34,6 +34,7 @@ export function cost(
     jev_ms: 0,
     clarifications: 0,
     superfluous_clarifications: 0,
+    wait_ms: 0,
     cny: { llm: cny_llm, jev: cny_jev, total: cny_llm + cny_jev },
     ...rest,
   }
@@ -194,8 +195,9 @@ export function repair(script: EventScript, id: string, skill = "monthly_dept_sa
 
 const DEPT_QUESTION = "请补充以下信息：dept（部门），可选：华东、华南、华北、西南。"
 
-/** 快通道缺部门：反问一次，回答拼到请求后重新填参数（同名参数再发一遍），仍然命中。 */
-export function clarifiedHit(script: EventScript, id: string, skill = "monthly_dept_sales_table") {
+/** 快通道缺部门：反问一次，回答拼到请求后重新填参数（同名参数再发一遍），仍然命中。
+ * `waitMs`：等演示者回答的时长（计量里单列，不计入 total_ms）。 */
+export function clarifiedHit(script: EventScript, id: string, skill = "monthly_dept_sales_table", waitMs = 0) {
   script.busy("request").emit("request_received", { request_id: id, text: "统计9月的销售额，做成表格", scenario: null })
   matched(script, id, skill)
   script
@@ -215,7 +217,7 @@ export function clarifiedHit(script: EventScript, id: string, skill = "monthly_d
       request_id: id,
       path: "fast_hit",
       fallback_reason: null,
-      cost: cost({ llm_calls: 1, llm_in: 900, llm_out: 150, total_ms: 3400, jev_calls: 4, jev_input_tokens: 240, jev_ms: 1280, clarifications: 1 }),
+      cost: cost({ llm_calls: 1, llm_in: 900, llm_out: 150, total_ms: 3400, jev_calls: 4, jev_input_tokens: 240, jev_ms: 1280, clarifications: 1, wait_ms: waitMs }),
       skill_usage: null,
       check: null,
     })

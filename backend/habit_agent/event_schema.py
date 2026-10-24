@@ -81,6 +81,8 @@ class CostData(_Model):
     jev_ms: int
     clarifications: int
     superfluous_clarifications: int
+    wait_ms: int
+    """反问时等用户回答的时长，不计入 `total_ms`（技能工坊不等用户，恒为 0）。"""
     cny: CostCnyData
 
 

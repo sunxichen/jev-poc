@@ -259,7 +259,8 @@ export type Savings = {
   speedup: number
 }
 
-/** 节省比例只用两条请求各自的计量（metrics_updated 的单次成本）计算；没有可比的对照时为 null。 */
+/** 节省比例只用两条请求各自的计量（metrics_updated 的单次成本）计算；没有可比的对照时为 null。
+ * 耗时用后端扣除了等待用户之后的 `total_ms`，等演示者回答的时间不参与对比。 */
 export function savings(request: RequestView, reference: Reference | null): Savings | null {
   if (request.path !== "fast_hit" || !reference?.comparable || !request.cost) return null
   const metered = reference.request.cost
@@ -277,8 +278,8 @@ export function savings(request: RequestView, reference: Reference | null): Savi
   }
 }
 
-/** `wide`：独占一行（费用卡片放在最前面）。 */
-export type MeterCard = { label: string; value: string; sub: string; wide?: boolean }
+/** `wide`：独占一行（费用卡片放在最前面）。`note`：副标题下的附注，比如耗时之外另等用户的时间。 */
+export type MeterCard = { label: string; value: string; sub: string; note?: string; wide?: boolean }
 
 export function meterCards(request: RequestView): MeterCard[] | null {
   const cost = request.cost
@@ -306,6 +307,7 @@ export function meterCards(request: RequestView): MeterCard[] | null {
       label: "耗时",
       value: `${(cost.total_ms / 1000).toFixed(1)}s`,
       sub: `Jev ${(cost.jev_ms / 1000).toFixed(1)}s · 工具 ${(cost.tool_ms / 1000).toFixed(1)}s`,
+      ...(cost.wait_ms > 0 ? { note: `另等待用户 ${formatSeconds(cost.wait_ms)}` } : {}),
     },
     { label: "大模型", value: `${cost.llm_calls} 次`, sub: llmUse },
     {
