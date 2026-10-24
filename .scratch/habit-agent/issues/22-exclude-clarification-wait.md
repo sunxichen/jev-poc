@@ -1,6 +1,6 @@
 # 22 计量扣除反问时等待用户回答的时间
 
-Status: ready-for-agent
+Status: done
 Type: bug
 Blocked by: 18
 
@@ -22,13 +22,19 @@ Parent: `.scratch/habit-agent/PRD.md`
 
 ## Acceptance criteria
 
-- [ ] 主入口 seam（Fake 后端 + 假时钟）：一条需要反问的快通道请求、一条慢通道中反问的请求，`metrics_updated` 的 cost 中 `total_ms` 不含回答耗时，等待字段等于回答耗时；不反问的请求等待为 0
-- [ ] 旧格式的 cost（无等待字段）可以读回
-- [ ] 演示界面耗时卡片 / 节省条用扣除后的耗时，有等待时显示附注（前端 view 有测试）
-- [ ] `make check` 通过
+- [x] 主入口 seam（Fake 后端 + 假时钟）：一条需要反问的快通道请求、一条慢通道中反问的请求，`metrics_updated` 的 cost 中 `total_ms` 不含回答耗时，等待字段等于回答耗时；不反问的请求等待为 0
+- [x] 旧格式的 cost（无等待字段）可以读回
+- [x] 演示界面耗时卡片 / 节省条用扣除后的耗时，有等待时显示附注（前端 view 有测试）
+- [x] `make check` 通过
 
 ## Blocked by
 
 - 18 冻结评测集、校准阈值、正式报告与彩排（`18-freeze-eval-calibrate-rehearse.md`）
 
 ## Comments
+
+验收（Orchestrator，2026-10-24，合入 3288d8a）：
+- `PerRequestCost` 新增 `wait_ms`（默认 0，旧数据读回为 0）；`Meter.snapshot(wall_ms)` 中 `total_ms = wall_ms − wait_ms`。`agent.handle` 把回答方包成 `WaitMeteredResponder`，快通道 `_clarify_missing` 和慢通道 `_ask_user` 的等待都由它计时（用注入的时钟）；被取消或超时也算等待。请求内没有别的阻塞等人的地方。
+- `CostData.wait_ms` 已加入事件 schema 并重新生成前端类型；界面耗时卡片在有等待时显示附注"另等待用户 X 秒"；节省条、结论条、评测和回本都用扣除后的 `total_ms`；CLI 的总耗时附上等待。
+- 正式报告没有重算（旧运行目录读回时 `wait_ms = 0`；评测中模拟用户即时作答），`report.py` 的口径说明已注明。
+- `make check` 在 main 上全绿（pytest 347 passed / 4 deselected，vitest 79 passed）。没有做浏览器自检，下次彩排回合 4 时看一眼耗时卡片。
