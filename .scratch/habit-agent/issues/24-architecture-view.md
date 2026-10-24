@@ -1,6 +1,6 @@
 # 24 系统架构页：可交互地讲清 HabitAgent Harness 与 Jev 判别点
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: 18
 
@@ -39,16 +39,22 @@ Parent: `.scratch/habit-agent/PRD.md`
 
 ## Acceptance criteria
 
-- [ ] 导航栏有「系统架构」标签页，默认仍打开「演示」
-- [ ] 图中能看出三种脑子的分工、快通道包在 Agent Loop 外面、技能工坊和技能库的闭环
-- [ ] D1–D7 每个判别点都能看到位置、问题样例、题型、阈值（与配置一致）、不通过去向
-- [ ] 至少 5 条预设路线可动画演示并有逐步解说
-- [ ] 有"我们实现了什么"总结
-- [ ] 浏览器中在 1024 与 1512 宽度检查过，有截图
-- [ ] `make check` 通过
+- [x] 导航栏有「系统架构」标签页，默认仍打开「演示」
+- [x] 图中能看出三种脑子的分工、快通道包在 Agent Loop 外面、技能工坊和技能库的闭环
+- [x] D1–D7 每个判别点都能看到位置、问题样例、题型、阈值（与配置一致）、不通过去向
+- [x] 至少 5 条预设路线可动画演示并有逐步解说
+- [x] 有"我们实现了什么"总结
+- [x] 浏览器中在 1024 与 1512 宽度检查过，有截图
+- [x] `make check` 通过
 
 ## Blocked by
 
 - 18 冻结评测集、校准阈值、正式报告与彩排（`18-freeze-eval-calibrate-rehearse.md`）
 
 ## Comments
+
+验收（Orchestrator，2026-10-24，合入 acce572）：
+- 新增「系统架构」标签页（在「演示」前面，默认仍是演示）。数据在 `frontend/src/lib/architecture.ts`（三种脑子、D1–D7 的位置 / 英文问题 + 中文意思 / 题型 / 输入 / 阈值 / 不通过去向 / 真实样例、三个区域、节点与连线、5 条路线、"我们实现了什么"、正式报告数字常量），13 个测试，其中阈值与 `decisions.yaml` 逐个比对（D1 0.80、D2 0.40、D3 0.75、D4 0.65、D5 0.60、D6 0.70、D7 0.50）。
+- 组件 `components/architecture/{Diagram,ArchitectureView}.tsx`：HTML 节点 + SVG 连线随宽度重排；快通道标为"前置判别层 · 包在 Agent Loop 外面"，慢通道"原有 Agent Loop · 原样保留"；成功轨迹 → 技能工坊 → 技能库 → 下次 D1 选项的闭环；节点悬停 / 点击看详情；5 条路线（冷启动、命中、陷阱、缺参数、环境变化 → v2）逐步动画 + 右栏解说 + 成本对比。
+- worker 在 1024 / 1512 截图检查（`.scratch/habit-agent/assets/architecture-*.png`）。`make check` 在 main 上全绿。
+- 遗留：可选的"显示上一条请求的路线"没做；900 和 1920 没实测；1024×768 下判别点详情卡要滚动才能看全；`Diagram.tsx` 同时导出常量，开发时热更新偶尔留下残余高亮线，刷新即消失。

@@ -1,6 +1,6 @@
 # 23 回合 6 页面：每个指标和标签都有悬停解释
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: 18
 
@@ -39,15 +39,22 @@ Parent: `.scratch/habit-agent/PRD.md`
 
 ## Acceptance criteria
 
-- [ ] 回合 6 页面上每个指标、每列、每种标签取值都有悬停解释，内容符合 report.py / DESIGN 的口径
-- [ ] 逐条结果显示场景标签，单元格可查看这一条的细节
-- [ ] 文案模块有测试，覆盖所有路径、回退原因、判卷、学习结果、用例类型、场景
-- [ ] Vite 代理端口可配置，默认不变
-- [ ] 读回正式运行 `default-formal-20261022` 时在浏览器中检查过（1024 与 1512 宽度）
-- [ ] `make check` 通过
+- [x] 回合 6 页面上每个指标、每列、每种标签取值都有悬停解释，内容符合 report.py / DESIGN 的口径
+- [x] 逐条结果显示场景标签，单元格可查看这一条的细节
+- [x] 文案模块有测试，覆盖所有路径、回退原因、判卷、学习结果、用例类型、场景
+- [x] Vite 代理端口可配置，默认不变
+- [x] 读回正式运行 `default-formal-20261022` 时在浏览器中检查过（1024 与 1512 宽度）
+- [x] `make check` 通过
 
 ## Blocked by
 
 - 18 冻结评测集、校准阈值、正式报告与彩排（`18-freeze-eval-calibrate-rehearse.md`）
 
 ## Comments
+
+验收（Orchestrator，2026-10-24，合入 de9c73c）：
+- 文案集中在 `frontend/src/lib/eval-glossary.ts`（纯函数，"是什么 / 怎么算 / 怎么看 / 本次运行"四段，数字从评测状态动态生成），8 个测试遍历所有路径 × 回退原因 × 用例类型 × 组别、判卷、学习结果、场景，断言没有空白或 undefined。
+- EvalPanel：页头、回本卡、曲线、汇总表每行和列头、逐条结果列头都有 ⓘ；逐条结果新增场景标签（S1 报表 / S2 抽取 / S3 工单），场景、用例类型、环境变化、判卷（含"不判卷"）、学习标签可悬停；单元格 ⓘ 显示这一条的明细（技能版本、回退原因、判卷理由、token、Jev 输入 token、耗时、费用、之后的学习、累计值）。InfoTip 向后兼容地加了 `variant="prose"`、`align="start"`、`label`。
+- `vite.config.ts` 代理端口读 `HABIT_API_PORT`（默认 8000），21 第 12 条已解决。
+- worker 读回正式运行，在 1024 / 1512 截图检查（`.scratch/habit-agent/assets/eval-tips-*.png`），900–1920 无横向溢出。`make check` 在 main 上全绿（pytest 347，vitest 100）。
+- 遗留：单元格明细没有反问次数和 Jev 调用次数（`eval_progress` 不带这两个字段）；发现 `cn` 会吞掉自定义字号类（记入 21）。

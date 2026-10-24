@@ -44,7 +44,9 @@ Parent: `.scratch/habit-agent/PRD.md`
 ### D. 演示工程
 
 11. **页面状态不跨后端重启。** 剧本进度（cursor）只在内存里，后端重启 / 代码热重载后回到第 1 步；前端车道和本场费用来自事件流，刷新后清空。彩排中改后端代码时需要手动跳过已完成的步骤。
-12. **Vite 代理端口写死 8000**（`frontend/vite.config.ts`），worker 无法在不占用演示端口的情况下做浏览器自检。
+12. **（已在 23 解决）Vite 代理端口写死 8000**（`frontend/vite.config.ts`），现在可用 `HABIT_API_PORT` 覆盖。
+13. **`cn` 会吞掉自定义字号类。** `lib/utils.ts` 用的是 npm 包 `cn`，它把 `text-tiny` / `text-small` 当颜色类合并掉：`cn("text-tiny text-silver")` 返回 `"text-silver"`。不少 `cn("text-small", …颜色)` 的字号实际没生效。可考虑换成配置了自定义字号的 tailwind-merge；修了以后这些位置的字号会变，需要整体看一遍排版。
+14. **回合 6 逐条明细缺反问次数和 Jev 调用次数**：`eval_progress` 的 cost 不带这两项（report.py 的 case_rows 里有），需要后端加字段。
 
 ## Acceptance criteria
 
