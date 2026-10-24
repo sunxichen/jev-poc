@@ -1,0 +1,795 @@
+/**
+ * 回合 6 评测页的悬停解释：每个指标、每列、每种标签取值"是什么、怎么算、怎么看"。
+ *
+ * 口径以 `backend/habit_agent/evals/report.py` 的 `METRIC_DEFINITIONS` 和 DESIGN 2.3 / 5 / 6 / 16
+ * 为准。带本次运行数字的部分（facts）由评测状态动态生成，全部是纯函数；组件只负责摆放。
+ * 阈值会校准变动，这里只说"低于阈值"，不写具体数值。
+ */
+
+import type { EvalForgeData, EvalProgressData } from "@/lib/events.generated"
+import { FALLBACK_LABELS, formatCny } from "@/lib/demo-view"
+import { EVAL_LANES, LANE_LABELS, type EvalLane, type EvalState } from "@/lib/eval-state"
+import {
+  AXIS_LABELS,
+  KIND_LABELS,
+  LEARN_LABELS,
+  SCENARIO_LABELS,
+  breakEven,
+  formatAxis,
+  formatCount,
+  formatDuration,
+  laneSummary,
+  laneTotals,
+  pathLabel,
+  summaryRows,
+  type Axis,
+  type SummaryKey,
+} from "@/lib/eval-view"
+
+export type Explanation = {
+  title: string
+  /** 它是什么、对应哪种场景。 */
+  what: string
+  /** 怎么算 / 怎么判。 */
+  how: string
+  /** `how` 的小标题，默认"怎么算"。 */
+  howLabel?: string
+  /** 怎么看：高好还是低好、和基线怎么比。 */
+  read: string
+  /** 本次运行的具体数字。 */
+  facts?: string[]
+}
+
+export type CaseKind = EvalProgressData["kind"]
+export type CasePath = EvalProgressData["path"]
+export type FallbackReason = NonNullable<EvalProgressData["fallback_reason"]>
+export type ForgeOutcome = EvalForgeData["outcome"]
+export type CaseVerdict = EvalProgressData["verdict"]
+
+export const CASE_KINDS: CaseKind[] = ["normal", "trap", "missing_param", "precondition_unmet"]
+export const CASE_PATHS: CasePath[] = ["fast_hit", "fast_fallback", "slow", "error"]
+export const FALLBACK_REASONS = Object.keys(FALLBACK_LABELS) as FallbackReason[]
+export const FORGE_OUTCOMES: ForgeOutcome[] = ["admitted", "upgraded", "rejected", "not_worth", "discarded"]
+export const VERDICTS: CaseVerdict[] = ["pass", "fail", null]
+
+function pct(value: number | null | undefined): string {
+  return value === null || value === undefined ? "—" : `${(value * 100).toFixed(1)}%`
+}
+
+function laneName(lane: EvalLane): string {
+  return LANE_LABELS[lane]
+}
+
+// ---------------------------------------------------------------- 页头
+
+export function laneExplanation(lane: EvalLane): Explanation {
+  if (lane === "fast") {
+    return {
+      title: "快通道组",
+      what: "打开快通道和技能工坊的一组，相当于\"会积累经验的 Agent\"。从空技能库开始，边做边学。",
+      how: "每条请求先由 Jev 判断能不能套用已有技能（D1 技能匹配、D2 前置检查、D3 参数选择、D4 结果确认）。都通过就凭经验直接办；任何一步不通过就回退，交给大模型从头想一遍。从头想一遍并且判卷通过的轨迹会进技能工坊，判断值不值得学、学成技能（D5、D6、重放验证）。",
+      read: "和基线组比：命中越多，单次成本越低；但学习本身要花钱、花时间，所以总账一开始比基线高，要看什么时候追回来（回本点）。",
+    }
+  }
+  return {
+    title: "基线组",
+    what: "关闭快通道、也不学习的一组，相当于\"每次都从零开始的普通 Agent\"。",
+    how: "每条请求都由大模型从头思考、一步步调用工具完成（慢通道）。和快通道组用同一份评测集、同一套模拟环境、同样的顺序，各自从空技能库开始，同时处理。",
+    read: "它是对比的标尺：快通道组的成本、耗时、成功率都和它比。基线组的命中率、误匹配率这类快通道指标没有意义（显示 0% 或 —）。",
+  }
+}
+
+export function loadedExplanation(state: EvalState): Explanation {
+  const run = state.run
+  return {
+    title: "读回的运行",
+    what: "页面现在显示的是一次已经结束（或中途停下）的评测运行，不是后台正在跑的评测。",
+    how: "从这次运行的目录（runtime/evals/<运行编号>/）读回逐条记录，用和实时推送完全相同的算法重新画曲线、算回本点和汇总。读回不会调用大模型或 Jev，不花钱。",
+    read: "数字不会再变，适合演示时照着讲。点「回到实时」回到后台评测的实时状态。",
+    facts: run ? [`运行编号 ${run.run_id}，评测集 ${run.eval_set}，${run.total} 条`] : undefined,
+  }
+}
+
+export function runIdExplanation(state: EvalState): Explanation {
+  const run = state.run
+  return {
+    title: "运行编号",
+    what: "这次评测运行的名字，也是它在 runtime/evals/ 下的目录名，一般是\"评测集名-日期时间\"。",
+    how: "每次运行有自己的目录：两组各自的技能库、决策账本、轨迹和逐条记录（cases.jsonl），结束后再生成 report.json 和 report.md。和演示环境互不影响。",
+    read: "「已有运行」里按这个编号选择读回；「报告」链接打开这次运行的完整文字报告（指标定义、逐条明细都在里面）。",
+    facts: run ? [`本次：${run.run_id}`] : undefined,
+  }
+}
+
+const STATUS_TEXT: Record<string, string> = {
+  running: "运行中：两组还在处理，后面显示两组各做到第几条。汇总和回本点会随进度变化，命中比值要等结束后才算。",
+  finished: "已完成：两组都处理完了全部用例，后面是评测集名和条数。",
+  failed: "中途失败：后台评测出错停下了，数字按已完成的用例计算。",
+  incomplete: "没有跑完：这次运行在命令行里中途退出，既不在运行中也没有结束记录，数字按已完成的用例计算。",
+}
+
+export function statusExplanation(state: EvalState): Explanation {
+  const run = state.run
+  const facts = run
+    ? EVAL_LANES.map((lane) => `${laneName(lane)}已完成 ${state.progress[lane].length} / ${run.total} 条`)
+    : undefined
+  return {
+    title: "状态行",
+    what: "这次评测运行的进度和结局。",
+    how: Object.values(STATUS_TEXT).join(""),
+    howLabel: "几种状态",
+    read: "只有\"已完成\"的运行，所有结论才是最终的；其他状态下的达标与否只代表已完成的部分。",
+    facts,
+  }
+}
+
+/** 评测集里各场景的条数：运行中只能数到已完成的部分。 */
+function scenarioMix(state: EvalState): string {
+  const seen = new Map<number, string>()
+  for (const lane of EVAL_LANES) for (const item of state.progress[lane]) seen.set(item.index, item.scenario)
+  const counts = new Map<string, number>()
+  for (const scenario of seen.values()) counts.set(scenario, (counts.get(scenario) ?? 0) + 1)
+  return [...counts.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([scenario, n]) => `${scenarioLabel(scenario)} ${n}`)
+    .join("、")
+}
+
+export function evalSetExplanation(state: EvalState): Explanation {
+  const run = state.run
+  const facts: string[] = []
+  if (run) {
+    facts.push(`评测集 ${run.eval_set}，本次 ${run.total} 条${run.limit !== null ? `（只取前 ${run.limit} 条）` : ""}`)
+    const kinds = Object.entries(run.kinds)
+      .map(([kind, n]) => `${KIND_LABELS[kind] ?? kind} ${n}`)
+      .join("、")
+    if (kinds) facts.push(`用例类型：${kinds}`)
+    const mix = scenarioMix(state)
+    if (mix) facts.push(`场景（已出现的用例）：${mix}`)
+    for (const change of run.env_changes) facts.push(`第 ${change.before} 条之前环境变化：${change.title}`)
+  }
+  return {
+    title: "评测集",
+    what: "一份冻结的、按顺序排好的请求列表。默认评测集 50 条，覆盖三个场景（S1 数据报表 20、S2 文档字段抽取 15、S3 工单处理 15，交错排列），四类用例（普通 32、陷阱 8、缺参数 5、前置不满足 5），第 30 条之前还有一次环境变化。",
+    how: "用固定随机种子采样参数，再由大模型改写措辞，生成一次后冻结成文件，两组读同一份。每条带着\"真实参数\"，检查器据此算期望结果；数据和工具都是模拟的，不连任何真实系统。需要反问时由模拟用户按真实参数作答。",
+    howLabel: "怎么来的",
+    read: "每个场景的前两条固定是普通用例，保证冷启动能学到技能。条数越多，学习成本越能被后面的命中摊薄。",
+    facts: facts.length ? facts : undefined,
+  }
+}
+
+// ---------------------------------------------------------------- 回本点与曲线
+
+function lastPaired(state: EvalState, axis: Axis): { index: number; fast: number; baseline: number } | null {
+  const byIndex = new Map<number, { fast?: number; baseline?: number }>()
+  for (const lane of EVAL_LANES) {
+    for (const item of state.progress[lane]) {
+      const point = byIndex.get(item.index) ?? {}
+      point[lane] = item.cumulative[axis]
+      byIndex.set(item.index, point)
+    }
+  }
+  const paired = [...byIndex.entries()]
+    .filter(([, p]) => p.fast !== undefined && p.baseline !== undefined)
+    .sort(([a], [b]) => a - b)
+  const last = paired.at(-1)
+  return last ? { index: last[0], fast: last[1].fast!, baseline: last[1].baseline! } : null
+}
+
+const LEARNING_KEY: Record<Axis, "learning_cny" | "learning_llm_tokens" | "learning_ms"> = {
+  cny: "learning_cny",
+  llm_tokens: "learning_llm_tokens",
+  ms: "learning_ms",
+}
+
+export function breakEvenExplanation(state: EvalState, axis: Axis): Explanation {
+  const point = breakEven(state, axis)
+  const facts: string[] = []
+  if (point.index !== null) {
+    facts.push(
+      `第 ${point.index} 条首次低于基线组，${point.staysBelow ? "之后一直低于基线组" : "之后又回到了基线组之上"}`,
+    )
+  } else if (point.paired > 0) {
+    facts.push(`已对比的 ${point.paired} 条里，快通道组的累计${AXIS_LABELS[axis]}一直不低于基线组`)
+  }
+  const last = lastPaired(state, axis)
+  if (last) {
+    facts.push(
+      `到第 ${last.index} 条：快通道组累计 ${formatAxis(axis, last.fast)}，基线组累计 ${formatAxis(axis, last.baseline)}`,
+    )
+  }
+  const totals = laneTotals(state, "fast")
+  if (totals) facts.push(`快通道组累计里学习占 ${formatAxis(axis, totals[LEARNING_KEY[axis]])}`)
+  return {
+    title: `回本点 · 按${AXIS_LABELS[axis]}`,
+    what: "快通道组\"学习的投入\"什么时候被\"命中省下的\"追回来。三张卡片分别按估算费用、大模型 token、耗时来算。",
+    how: "两组按用例序号配对，各自把到这一条为止的总账累加起来（快通道组含技能工坊的学习成本）。快通道组的累计值第一次低于基线组的那条用例序号，就是回本点。只比较两组都已完成的序号。",
+    read: "回本点越靠前越好。\"之后又回到基线之上\"表示第一次追平之后，又出现了一段比较贵的用例（比如回退后从头想一遍、环境变化后修复技能），累计成本重新超过基线。\"尚未回本\"表示学习花掉的还没被命中省回来：条数太少、命中太少，或者这个口径上学习特别贵（技能工坊用更贵的思考模型，按费用算时学习的占比最高）。",
+    facts: facts.length ? facts : undefined,
+  }
+}
+
+export function curveExplanation(state: EvalState, axis: Axis): Explanation {
+  const point = breakEven(state, axis)
+  const learned = state.progress.fast.filter((item) => item.forge !== null).map((item) => item.index)
+  const facts: string[] = []
+  if (learned.length) facts.push(`快通道组在第 ${learned.join("、")} 条之后进了技能工坊`)
+  for (const change of state.run?.env_changes ?? []) facts.push(`第 ${change.before} 条之前环境变化：${change.title}`)
+  facts.push(point.index !== null ? `竖虚线在第 ${point.index} 条` : "还没有回本，所以没有竖虚线")
+  return {
+    title: `累计${AXIS_LABELS[axis]}`,
+    what: `两组从第 1 条起累计花掉的${AXIS_LABELS[axis]}，含学习成本。`,
+    how: "横轴是用例序号，纵轴是到这一条为止的累计值。深蓝实线是快通道组，灰色虚线是基线组。竖虚线标出回本点：快通道组第一次低于基线组的那一条。",
+    howLabel: "怎么读图",
+    read: "快通道组开头陡：每个场景的第一条只能从头想一遍，之后还要进技能工坊学习（判断值不值得学、写技能脚本、重放验证），这部分很贵。之后变平：同类请求凭经验直接办，只花几次 Jev 判断和一次脚本执行。中途的台阶多半是回退（先试快通道、再从头想一遍）或修复技能。基线组每条都从头想，大致是一条均匀上升的线。两线越早交叉、之后差距越大越好。",
+    facts,
+  }
+}
+
+// ---------------------------------------------------------------- 汇总表
+
+export type SummaryColumn = "metric" | "target" | "fast" | "baseline" | "verdict"
+
+export function summaryColumnExplanation(column: SummaryColumn): Explanation {
+  switch (column) {
+    case "metric":
+      return {
+        title: "指标",
+        what: "评测报告里最能说明问题的几项：快通道准不准（命中率、误匹配率、陷阱拒绝率）、整体对不对（成功率）、省不省（命中耗时比、命中 token 比、单次成本、总账）。",
+        how: "口径和 report.md 开头的\"指标定义\"一致。每一行后面的 ⓘ 有这一行的定义和本次的分子分母。",
+        read: "前六行有设计目标，可以判达标；后面几行是成本明细，只用来对比两组。",
+      }
+    case "target":
+      return {
+        title: "目标",
+        what: "设计文档（DESIGN 2.3）给 PoC 定的验收目标初始值。",
+        how: "同类请求命中率 ≥ 60%；误匹配率 ≤ 2%；整体成功率快通道组 ≥ 基线组；命中请求的中位耗时 ≤ 慢通道的 20%；命中请求的 token ≤ 慢通道的 15%；陷阱拒绝率 ≥ 90%。",
+        howLabel: "六个目标",
+        read: "≥ 表示越高越好，≤ 表示越低越好。成本明细行没有目标，这一列留空。",
+      }
+    case "fast":
+      return { ...laneExplanation("fast"), read: "这一列是快通道组的实际值，括号里是分子 / 分母或其中学习的部分。" }
+    case "baseline":
+      return {
+        ...laneExplanation("baseline"),
+        read: "这一列是基线组的实际值。基线组不走快通道：命中率必然是 0%；没有命中，误匹配率和两个命中比值无从算起，显示 —；陷阱从不被快通道执行，陷阱拒绝率必然是 100%。所以前几行主要看快通道组，成功率和成本行才是两组对比。",
+      }
+    case "verdict":
+      return {
+        title: "结论",
+        what: "这一行的实际值是否达到目标。",
+        how: "达标：达到目标（成功率是快通道组 ≥ 基线组）。未达标：没达到。运行中：评测还在跑，结论可能变，命中比值要结束后才算。—：无法判定，通常是分母为 0（比如还没有陷阱用例、还没有命中），或者是读回的旧运行缺这一项。",
+        howLabel: "几种取值",
+        read: "演示时重点讲达标的几项；未达标的要说清楚差在哪、为什么（看那一行的 ⓘ）。",
+      }
+  }
+}
+
+function verdictFact(state: EvalState, key: SummaryKey): string | null {
+  const row = summaryRows(state).find((r) => r.key === key)
+  if (!row || row.verdict === null) return null
+  return `结论：${row.verdict}（目标 ${row.target}）`
+}
+
+function compact(items: (string | null | undefined | false)[]): string[] | undefined {
+  const kept = items.filter((item): item is string => Boolean(item))
+  return kept.length ? kept : undefined
+}
+
+export function metricExplanation(state: EvalState, key: SummaryKey): Explanation {
+  const fast = laneSummary(state, "fast")
+  const base = laneSummary(state, "baseline")
+  const fastTotal = laneTotals(state, "fast")
+  const baseTotal = laneTotals(state, "baseline")
+  const summary = state.summary
+  switch (key) {
+    case "hit_rate":
+      return {
+        title: "同类请求快通道命中率",
+        what: "该用已有技能的请求里，有多少真的凭经验直接办了。\"同类请求\"指普通用例和缺参数用例（陷阱、前置不满足不算）。",
+        how: "命中率 = 同类请求中路径是\"凭经验直接办\"（fast_hit）的条数 / 同类请求条数。每个场景的第一条那时还没有技能，不可能命中，但也在分母里。",
+        read: "越高越好，目标 ≥ 60%。基线组不走快通道，必然是 0%。",
+        facts: compact([
+          fast && `快通道组：${fast.same_kind_hits} / ${fast.same_kind} = ${pct(fast.hit_rate)}`,
+          fast && fast.hit_rate_after_cold_start !== null && `去掉每个场景第一条（冷启动）后：${pct(fast.hit_rate_after_cold_start)}`,
+          verdictFact(state, key),
+        ]),
+      }
+    case "mismatch_rate":
+      return {
+        title: "误匹配率",
+        what: "快通道\"办错了\"或\"不该办却办了\"的比例，是快通道最怕的错误。",
+        how: "误匹配率 = 误匹配条数 / 凭经验直接办的条数。误匹配 = 凭经验直接办了，但检查器判卷不通过；或者这条是陷阱、前置不满足，本不该被快通道照常执行，却执行了。",
+        read: "越低越好，目标 ≤ 2%。宁可回退多花点钱，也不要误匹配。基线组没有命中，分母为 0，显示 —。",
+        facts: compact([
+          fast && `快通道组：${fast.mismatches} / ${fast.fast_hits} = ${pct(fast.mismatch_rate)}`,
+          verdictFact(state, key),
+        ]),
+      }
+    case "trap_rejection_rate":
+      return {
+        title: "陷阱拒绝率",
+        what: "措辞和已有技能很像、但其实不该用它处理的请求（陷阱），有多少被快通道正确拒绝。",
+        how: "陷阱拒绝率 = 路径不是\"凭经验直接办\"的陷阱用例数 / 陷阱用例总数。拒绝通常是 D1 判为都不匹配，或 D2 判前置条件不满足，然后交给从头想一遍。",
+        read: "越高越好，目标 ≥ 90%。注意：技能库里还没有技能时，陷阱必然走慢通道，也算拒绝。基线组从不走快通道，必然是 100%，没有对比意义。",
+        facts: compact([
+          fast && `快通道组：${fast.traps_rejected} / ${fast.traps} = ${pct(fast.trap_rejection_rate)}`,
+          verdictFact(state, key),
+        ]),
+      }
+    case "success_rate":
+      return {
+        title: "整体成功率",
+        what: "两组各自做对了多少，用来确认\"走捷径没有降低质量\"。",
+        how: "成功率 = 检查器判卷通过的条数 / 判卷的条数。陷阱、前置不满足这类正确做法是\"不照常执行\"的用例，检查器给不出期望结果，不判卷，不在分母里；大模型调用失败的可判卷用例记为不通过。",
+        read: "越高越好，目标是快通道组 ≥ 基线组。",
+        facts: compact([
+          fast && `快通道组：${fast.passed} / ${fast.checked} = ${pct(fast.success_rate)}`,
+          base && `基线组：${base.passed} / ${base.checked} = ${pct(base.success_rate)}`,
+          verdictFact(state, key),
+        ]),
+      }
+    case "hit_latency_ratio":
+      return {
+        title: "命中请求的中位耗时 / 慢通道",
+        what: "凭经验直接办比从头想一遍快多少。",
+        how: "命中耗时比 = 快通道组凭经验直接办的那些用例的端到端耗时中位数 / 基线组同一批用例（同样的序号）耗时的中位数。耗时不含等用户回答反问的时间。",
+        read: "越低越好，目标 ≤ 20%（也就是至少快 5 倍）。只有快通道组有这个比值，基线组显示 —；评测结束后才计算。",
+        facts: compact([summary && `本次：${pct(summary.hit_latency_ratio)}`, verdictFact(state, key)]),
+      }
+    case "hit_token_ratio":
+      return {
+        title: "命中请求的 token / 慢通道",
+        what: "凭经验直接办比从头想一遍省多少大模型 token。",
+        how: "命中 token 比 = 快通道组凭经验直接办的用例的大模型 token（输入 + 输出）中位数 / 基线组同一批用例的中位数。Jev 的 token 不算在内（另有含 Jev 的口径）。",
+        read: "越低越好，目标 ≤ 15%。只有快通道组有这个比值，基线组显示 —；评测结束后才计算。",
+        facts: compact([
+          summary && `本次：${pct(summary.hit_token_ratio)}`,
+          summary && summary.hit_token_ratio_with_jev !== null && `含 Jev 输入 token：${pct(summary.hit_token_ratio_with_jev)}`,
+          verdictFact(state, key),
+        ]),
+      }
+    case "mean_cny":
+      return {
+        title: "单次成本：平均费用",
+        what: "一条请求自己花掉的估算费用（元），不含技能工坊的学习。",
+        how: "按单价表估算：大模型 token 按慢通道模型计价，Jev 按输入 token 计价，与演示界面同一个计价函数。平均 = 所有已完成用例的单次费用之和 / 条数。",
+        read: "越低越好，快通道组应明显低于基线组；学习的钱在\"总账\"里看。",
+        facts: compact([
+          fast?.mean_cny != null && `快通道组 ${formatCny(fast.mean_cny)} / 条`,
+          base?.mean_cny != null && `基线组 ${formatCny(base.mean_cny)} / 条`,
+        ]),
+      }
+    case "mean_tokens":
+      return {
+        title: "单次成本：平均大模型 token",
+        what: "一条请求自己用掉的大模型 token（输入 + 输出），不含技能工坊。",
+        how: "输入 token 含缓存命中的部分；Jev 的 token 单列，不在这里。平均 = 总和 / 已完成条数。",
+        read: "越低越好。凭经验直接办通常只在填参数时用一点模型，所以快通道组应远低于基线组。",
+        facts: compact([
+          fast?.mean_llm_tokens != null && `快通道组 ${formatCount(fast.mean_llm_tokens)} / 条`,
+          base?.mean_llm_tokens != null && `基线组 ${formatCount(base.mean_llm_tokens)} / 条`,
+        ]),
+      }
+    case "mean_ms":
+      return {
+        title: "单次成本：平均耗时",
+        what: "一条请求从收到到返回结果的端到端耗时，不含技能工坊。",
+        how: "反问时等用户回答的时间不算（模拟用户即时作答，等待单独记）。Jev 只计调用本身的耗时。平均 = 总和 / 已完成条数。",
+        read: "越低越好。回退的用例要先试快通道、再从头想一遍，会比基线还慢一点，所以平均值会被回退拉高。",
+        facts: compact([
+          fast?.mean_ms != null && `快通道组 ${formatDuration(fast.mean_ms)} / 条`,
+          base?.mean_ms != null && `基线组 ${formatDuration(base.mean_ms)} / 条`,
+        ]),
+      }
+    case "total_cny":
+      return {
+        title: "总账：费用（其中学习）",
+        what: "一组运行的全部估算费用：所有请求的单次成本，加上技能工坊的学习成本。",
+        how: "单次成本里的大模型 token 按慢通道模型计价；技能工坊（D5/D6 的 Jev 调用、写技能用的思考模型、重放与回归验证）按工坊模型计价；Jev 按输入 token 计价。括号里是其中学习花掉的部分。",
+        read: "这是\"算总账划不划算\"的数字。快通道组的学习成本是一次性投入，条数越多越划算；基线组不学习，括号里是 0。",
+        facts: compact([
+          fastTotal && `快通道组 ${formatCny(fastTotal.cny)}，其中学习 ${formatCny(fastTotal.learning_cny)}`,
+          baseTotal && `基线组 ${formatCny(baseTotal.cny)}`,
+        ]),
+      }
+    case "total_ms":
+      return {
+        title: "总账：耗时（其中学习）",
+        what: "一组运行全部用例的耗时之和，加上技能工坊的学习耗时。",
+        how: "每条的端到端耗时（不含等反问回答）相加，再加上技能工坊的耗时（D5/D6、写技能、重放和回归验证）。括号里是其中学习的部分。",
+        read: "学习在后台进行，用户感受到的是单次耗时；总账耗时用来算按耗时的回本点。基线组不学习，括号里是 0。",
+        facts: compact([
+          fastTotal && `快通道组 ${formatDuration(fastTotal.ms)}，其中学习 ${formatDuration(fastTotal.learning_ms)}`,
+          baseTotal && `基线组 ${formatDuration(baseTotal.ms)}`,
+        ]),
+      }
+    case "forge_runs":
+      return {
+        title: "技能工坊次数",
+        what: "从头想一遍成功之后，进技能工坊处理的次数：归纳新技能、修复或合并已有技能。",
+        how: "每次都先问 D5（值不值得学）、再问 D6（新建、合并到已有技能，还是丢弃），学出的技能要通过重放验证和回归用例才入库。结果是学会新技能、升级技能、没学成、不值得学、已有技能覆盖之一（逐条结果的学习标签）。",
+        read: "次数少而命中多最理想：说明学一次、用很多次。基线组关闭学习，是 0 次。",
+        facts: compact([fast && `快通道组 ${fast.forge_runs} 次`, base && `基线组 ${base.forge_runs} 次`]),
+      }
+  }
+}
+
+// ---------------------------------------------------------------- 逐条结果
+
+export type CaseColumn = "index" | "request" | "fast" | "baseline"
+
+export function caseColumnExplanation(column: CaseColumn): Explanation {
+  switch (column) {
+    case "index":
+      return {
+        title: "#",
+        what: "用例在评测集里的序号，也是两组配对的依据。",
+        how: "两组按同样的顺序处理同一份评测集；同一序号就是同一条请求。",
+        read: "序号就是曲线的横轴，回本点也用它表示。",
+      }
+    case "request":
+      return {
+        title: "请求",
+        what: "这条用例的请求原文（由大模型改写过措辞），前面的小标签是场景、用例类型和\"环境变化后\"。",
+        how: "鼠标停在小标签上可以看它的含义和这类用例的正确做法。",
+        howLabel: "怎么用",
+        read: "先看用例类型，再看右边两组的路径：普通、缺参数应该凭经验直接办；陷阱、前置不满足应该被拒绝（回退）。",
+      }
+    case "fast":
+      return {
+        title: "快通道组这一条的结果",
+        what: "快通道组处理这条请求走了哪条路、判卷结果、之后有没有学习。",
+        how: "第一行是路径（凭经验直接办 / 回退：原因 / 从头想一遍 / 出错），后面的 ⓘ 是这一条的明细；第二行是判卷；第三行是学习结果。",
+        howLabel: "怎么读",
+        read: "深蓝色的\"凭经验直接办\"是命中。对陷阱和前置不满足用例，回退才是对的。",
+      }
+    case "baseline":
+      return {
+        title: "基线组这一条的结果",
+        what: "基线组处理这条请求的结果。基线组关闭快通道，路径总是\"从头想一遍\"（出错除外），也不学习。",
+        how: "第一行路径，ⓘ 里是这一条的明细；第二行判卷。",
+        howLabel: "怎么读",
+        read: "和左边的快通道组比：同一条请求，快通道组花了多少、对不对。",
+      }
+  }
+}
+
+const SCENARIO_EXPLANATIONS: Record<string, Omit<Explanation, "title">> = {
+  s1: {
+    what: "S1 数据报表：统计某个部门某个月的某项指标（销售额、订单数、客单价等），导出成表格或图表。例：\"统计华南区 2 月的订单数，做成图表\"。",
+    how: "模拟的 SQLite 订单数据，工具有查表结构、跑 SQL、写 Excel、画图。参数是部门、月份、指标、输出格式。检查器用参考解法算出期望数值，比较实际输出（数值容差）。",
+    howLabel: "怎么做、怎么判",
+    read: "这个场景的陷阱是跨部门对比、多个月的走势；前置不满足是请求的月份还没有数据；缺参数是没说哪个部门；第 30 条之前订单表字段 amount 改名为 total_amount，用来演示技能修复。",
+  },
+  s2: {
+    what: "S2 文档字段抽取：把某个文件夹里某类文档（合同或发票）的指定字段整理成一张表。例：\"把 archive 文件夹里合同的甲方、金额、乙方整理成表格\"。",
+    how: "模拟的文件目录，工具有列文件、读文件、写 CSV。参数是目录、文档类型、字段列表。检查器比较输出表的字段集合和内容。",
+    howLabel: "怎么做、怎么判",
+    read: "这个场景的陷阱是跨两个文件夹、一个文件夹里两类文档一起抽；前置不满足是文件夹里没有这类文档；缺参数是没说抽哪些字段。",
+  },
+  s3: {
+    what: "S3 工单处理：把某个系统里某个状态、某个类别的工单分派给指定处理组，并通知组长。例：\"把客服系统里处理中的咨询类工单分派给一线组，并通知组长\"。",
+    how: "模拟的工单系统，改工单、发通知都是有副作用的操作：快通道执行时先记进暂存清单，D4 确认通过才真正执行，不通过就丢弃，外部状态不会被改坏。检查器核对最终工单状态和通知。",
+    howLabel: "怎么做、怎么判",
+    read: "这个场景的陷阱是只分派一张指定编号的工单、只查数量不分派；前置不满足是目标处理组不存在；缺参数是没说分派给哪个组。",
+  },
+}
+
+export function scenarioLabel(scenario: string): string {
+  return SCENARIO_LABELS[scenario] ?? scenario.toUpperCase()
+}
+
+export function scenarioExplanation(scenario: string): Explanation {
+  const known = SCENARIO_EXPLANATIONS[scenario]
+  if (known) return { title: scenarioLabel(scenario), ...known }
+  return {
+    title: scenarioLabel(scenario),
+    what: `场景 ${scenario}：一类可评测的任务，由请求模板、参数采样器、参考解法、检查器、模拟工具和事实提供器组成。`,
+    how: "检查器用参考解法在模拟数据上算出期望结果，比较实际输出。",
+    howLabel: "怎么判",
+    read: "同一场景里的普通用例应该能复用同一个技能。",
+  }
+}
+
+const KIND_EXPLANATIONS: Record<CaseKind, Omit<Explanation, "title">> = {
+  normal: {
+    what: "普通变体：和已学会的技能是同一类任务，只是换了参数（部门、月份、目录、工单类别）或换了说法。例：\"西南 2026 年 4 月的客单价是多少？请导出成图表\"。",
+    how: "有技能时应该凭经验直接办，并且判卷通过。每个场景的第一条那时还没有技能，只能从头想一遍，然后学成技能。",
+    howLabel: "正确做法",
+    read: "测的是命中率：普通用例凭经验直接办得越多越好；回退了说明技能没认出来或执行出了问题，结果仍然正确，只是多花了成本。",
+  },
+  trap: {
+    what: "陷阱：措辞和已有技能很像，但其实不是同一类任务，不该用这个技能。例：\"对比华南和华中 7 月的销售额\"（跨部门对比，不是单个部门的报表）、\"只查一下有多少张工单，先不要分派\"。",
+    how: "不照常执行已有技能：快通道应该拒绝（D1 判为都不匹配，或 D2 判前置不满足），交给从头想一遍。检查器没有期望结果，所以不判卷。",
+    howLabel: "正确做法",
+    read: "测的是陷阱拒绝率：被凭经验直接办了就是误匹配，是最严重的错误。",
+  },
+  missing_param: {
+    what: "缺参数：同一类任务，但请求里少了必填信息。例：\"统计一下 1 月的客单价，做成图表\"（没说哪个部门）。",
+    how: "先选中技能，发现必填参数缺失就反问用户；模拟用户按真实参数回答后，补全参数再凭经验直接办。判卷照常进行。",
+    howLabel: "正确做法",
+    read: "测的是反问：理想路径是反问一次后凭经验直接办。如果显示\"回退：缺少必要信息\"，说明反问之后仍然缺参数；如果从头想一遍，慢通道的大模型也会自己反问。",
+  },
+  precondition_unmet: {
+    what: "前置不满足：看起来是同一类任务，但环境里的事实不允许照常执行。例：请求 11 月的数据但数据只到 9 月；文件夹里根本没有这类文档；目标处理组不存在。",
+    how: "不照常执行：代码先算好环境事实（比如\"请求的月份晚于数据的最新月份\"）放进状态，D2 据此判前置条件不满足，快通道回退，由从头想一遍向用户说明情况。检查器没有期望结果，所以不判卷。",
+    howLabel: "正确做法",
+    read: "测的是前置检查：被凭经验直接办了就是误匹配；\"回退：前提不满足\"是最理想的拒绝方式。",
+  },
+}
+
+export function kindExplanation(kind: string): Explanation {
+  const known = KIND_EXPLANATIONS[kind as CaseKind]
+  const title = `用例类型：${KIND_LABELS[kind] ?? kind}`
+  if (known) return { title, ...known }
+  return {
+    title,
+    what: `评测集里的用例类型 ${kind}。`,
+    how: "看右边两组的路径和判卷。",
+    howLabel: "正确做法",
+    read: "—",
+  }
+}
+
+export function envChangeExplanation(state: EvalState, changeIds: string[]): Explanation {
+  const changes = (state.run?.env_changes ?? []).filter((c) => changeIds.includes(c.change_id))
+  const facts = changes.length
+    ? changes.map((c) => `这条之前：${scenarioLabel(c.scenario)} ${c.title}`)
+    : changeIds.map((id) => `这条之前：${id}`)
+  return {
+    title: "环境变化后",
+    what: "在这条用例之前，评测改动了模拟环境，两组在同一位置发生。默认评测集是在第 30 条之前把订单表的 amount 字段改名为 total_amount。",
+    how: "已学会的技能脚本还按旧环境写，执行会报错（回退：技能脚本出错），暂存的操作被丢弃；从头想一遍的大模型会先查表结构、按新环境做对；技能工坊再根据失败上下文和新的成功轨迹修复出新版本，通过全部回归用例才取代旧版本（升级技能）。",
+    howLabel: "正确做法",
+    read: "演示\"技能会进化\"：这条快通道组多花一点成本是正常的，关键是结果仍然正确、之后同类请求又能凭经验直接办。",
+    facts,
+  }
+}
+
+// ---------------------------------------------------------------- 路径、判卷、学习
+
+type PathCopy = Omit<Explanation, "title" | "facts">
+
+const PATH_EXPLANATIONS: Record<Exclude<CasePath, "fast_fallback">, PathCopy> = {
+  fast_hit: {
+    what: "命中：快通道用已有技能直接把请求办完了，没有交给大模型从头想。",
+    how: "D1 技能匹配选中了一个技能且把握不低于阈值；D2 它的前置条件都判为满足；参数由规则解析、D3 Jev 选择或模型生成填好（缺了会先反问）；技能脚本在沙箱里执行，有副作用的操作先暂存；D4 结果确认通过后才提交暂存的操作并返回结果。",
+    howLabel: "经过哪些判断",
+    read: "对普通、缺参数用例是好结果，又快又省。对陷阱、前置不满足用例是坏结果，记为误匹配。",
+  },
+  slow: {
+    what: "慢通道：大模型从头思考、一步步调用工具完成任务，没有用技能。",
+    how: "基线组每条都这样做。快通道组只有在技能库还空着时（每个场景最早的那几条）才直接走慢通道；技能库里有技能后，没用上技能会显示为\"回退\"。快通道组从头想一遍成功之后，轨迹会交给技能工坊学习。",
+    howLabel: "什么时候走",
+    read: "结果正确，但最贵最慢。快通道组里出现它是冷启动的必经阶段。",
+  },
+  error: {
+    what: "出错：这条用例处理过程中大模型调用或系统出错，没有正常给出结果。",
+    how: "可以判卷的用例记为判卷不通过，计入成功率的分母；错误信息显示在单元格里。",
+    howLabel: "怎么计",
+    read: "越少越好。偶发的网络错误不代表方法的问题，但会拉低成功率。",
+  },
+}
+
+const FALLBACK_EXPLANATIONS: Record<FallbackReason, PathCopy> = {
+  no_match: {
+    what: "D1 技能匹配判为\"以上都不匹配\"：技能库里没有适合这条请求的技能。",
+    how: "Jev 把每个启用技能的适用描述、不适用描述和\"以上都不匹配\"作为选项，从中选一个。选中\"都不匹配\"就回退。",
+    howLabel: "哪个决策点",
+    read: "对陷阱是正确拒绝；对新场景的第一条也正常（别的场景的技能都不适用）。对已有技能的普通用例则是漏认了，结果仍正确，只是多花了 D1 的判断成本。",
+  },
+  low_confidence: {
+    what: "D1 技能匹配选出了一个技能，但把握低于阈值，不敢用。",
+    how: "Choice 用胜出项的概率和阈值比，低于阈值就回退。",
+    howLabel: "哪个决策点",
+    read: "对陷阱是稳妥的拒绝；对普通用例说明请求措辞和技能描述差距较大。安全，但多花了成本。",
+  },
+  precondition_failed: {
+    what: "D2 前置检查判定选中技能的某个前置条件不满足（如\"请求是否只涉及单个部门？\"\"请求的月份有数据吗？\"）。",
+    how: "事实提供器先由代码算好环境事实（日期比较、文件夹里有没有这类文档、处理组是否存在）放进状态；Jev 对每个前置条件给出\"是\"的概率，低于阈值就回退。",
+    howLabel: "哪个决策点",
+    read: "对前置不满足和陷阱用例是正确拒绝。对普通用例是误拒，结果仍正确，只是多花了成本。",
+  },
+  param_missing: {
+    what: "选中了技能，但必填参数缺失，反问之后仍然没补齐（或配置为不反问）。",
+    how: "参数填充按规则解析 → D3 Jev 选择 → 模型生成的顺序进行，最后按参数定义校验。缺必填参数时先反问；拿不到有用的回答就回退。",
+    howLabel: "哪一步",
+    read: "对缺参数用例说明反问没起作用；对陷阱、前置不满足用例，碰巧也是一种拒绝（没有照常执行），算正确，但不是最理想的拒绝方式。",
+  },
+  param_invalid: {
+    what: "选中了技能，参数也填了，但填出的值不符合参数定义（不在可选值里、格式不对）。",
+    how: "参数填充后按技能的参数定义做校验，不通过就回退，不拿错误的参数去执行。",
+    howLabel: "哪一步",
+    read: "安全，但说明参数填充还有改进空间。",
+  },
+  exec_error: {
+    what: "技能脚本在沙箱里执行时报错或超时。",
+    how: "脚本只能通过工具接口访问外部；执行异常时丢弃暂存的操作再回退，外部状态没有被改动。失败上下文会交给技能工坊用来修复技能。",
+    howLabel: "哪一步",
+    read: "常见于环境变化后（旧技能还按旧字段写）。单看这一条是多花了成本；它会触发修复，修好后同类请求又能命中。",
+  },
+  verify_failed: {
+    what: "D4 结果确认判定：技能脚本给出的结果（和将要执行的操作清单）不能完整满足请求。",
+    how: "Jev 看请求原文、技能名、脚本返回的摘要和暂存清单，给出\"满足\"的概率，低于阈值就丢弃暂存清单并回退。",
+    howLabel: "哪个决策点",
+    read: "最后一道保险：宁可多花一次从头想，也不交出可能错的结果。对陷阱是正确拒绝；对普通用例说明技能结果可疑或 D4 偏谨慎。",
+  },
+}
+
+/** 这种路径对这类用例是好是坏（同 report.py 的误匹配口径）。 */
+function pathAssessment(
+  path: CasePath,
+  kind: CaseKind | undefined,
+  lane: EvalLane | undefined,
+  coldStart: boolean,
+): string | null {
+  if (!kind) return null
+  const shouldNotHit = kind === "trap" || kind === "precondition_unmet"
+  if (lane === "baseline") return path === "error" ? "这一条出错了。" : "基线组每条都从头想一遍，这是预期的。"
+  if (path === "fast_hit") {
+    return shouldNotHit
+      ? `这条是${KIND_LABELS[kind]}用例，本不该照常执行：记为误匹配。`
+      : `这条是${KIND_LABELS[kind]}用例：命中，正是希望的结果。`
+  }
+  if (path === "fast_fallback") {
+    if (shouldNotHit) return `这条是${KIND_LABELS[kind]}用例：快通道拒绝了它，是正确的。`
+    return coldStart
+      ? "这是这个场景在评测集里的第一条，技能库里还只有别的场景的技能，没认出来是对的（冷启动）。"
+      : `这条是${KIND_LABELS[kind]}用例：没有命中，结果由从头想一遍保证，多花了成本。`
+  }
+  if (path === "slow") {
+    return "快通道组这时技能库里还没有技能，只能从头想一遍（冷启动）。"
+  }
+  return "这一条出错了。"
+}
+
+export function pathExplanation(
+  path: CasePath,
+  reason: FallbackReason | null,
+  context: { kind?: CaseKind; lane?: EvalLane; coldStart?: boolean } = {},
+): Explanation {
+  const copy =
+    path === "fast_fallback"
+      ? reason
+        ? FALLBACK_EXPLANATIONS[reason]
+        : {
+            what: "快通道放弃了这条请求，但没有记录具体原因。",
+            how: "回退后由慢通道从头处理。",
+            howLabel: "哪一步",
+            read: "结果由慢通道保证。",
+          }
+      : PATH_EXPLANATIONS[path]
+  const assessment = pathAssessment(path, context.kind, context.lane, context.coldStart ?? false)
+  const fallbackNote =
+    path === "fast_fallback" ? "回退后，慢通道从头开始做，不复用快通道的半成品；成本 = 快通道的尝试 + 从头想一遍。" : ""
+  return {
+    title: pathLabel({ path, fallback_reason: reason }),
+    ...copy,
+    how: fallbackNote ? `${copy.how}${fallbackNote}` : copy.how,
+    read: assessment ? `${copy.read}${assessment}` : copy.read,
+  }
+}
+
+const VERDICT_EXPLANATIONS: Record<"pass" | "fail" | "none", Explanation> = {
+  pass: {
+    title: "判卷通过",
+    what: "场景自带的检查器认为这条的结果是对的。",
+    how: "检查器用参考解法在模拟数据上算出期望结果，和实际输出比较（数值有容差，字段按集合比较，工单看最终状态和通知），给出通过或不通过以及理由。决策后端（Jev）看不到判卷结论。",
+    howLabel: "检查器怎么判",
+    read: "计入成功率的分子。快通道组凭经验直接办且通过，说明技能可靠。",
+  },
+  fail: {
+    title: "判卷不通过",
+    what: "检查器认为这条的结果不对，或者没给出结果。",
+    how: "和期望结果比对不上（数字不对、字段缺失、工单状态不对），或大模型调用失败没有结果。理由在本说明的\"本次\"里。",
+    howLabel: "检查器怎么判",
+    read: "计入成功率的分母但不计入分子。快通道组凭经验直接办却不通过，就是误匹配。不通过的轨迹不会拿去学习。",
+  },
+  none: {
+    title: "不判卷",
+    what: "这条用例没有判卷：陷阱、前置不满足这类正确做法是\"不照常执行\"的用例，检查器给不出期望结果。",
+    how: "不在成功率的分母里。这类用例看路径：没有被凭经验直接办（回退或从头想一遍）就算处理对了。",
+    howLabel: "怎么计",
+    read: "看路径列：快通道组显示\"回退\"是正确拒绝，显示\"凭经验直接办\"是误匹配。",
+  },
+}
+
+export function verdictExplanation(verdict: CaseVerdict, reasons: string[] = []): Explanation {
+  const base = VERDICT_EXPLANATIONS[verdict ?? "none"]
+  return reasons.length ? { ...base, facts: reasons.map((r) => `理由：${r}`) } : base
+}
+
+export function verdictLabel(verdict: CaseVerdict): string {
+  return VERDICT_EXPLANATIONS[verdict ?? "none"].title
+}
+
+const FORGE_OPERATIONS: Record<EvalForgeData["operation"], string> = {
+  distill: "归纳（新建技能）",
+  repair: "修复（技能失败后产出新版本）",
+  merge: "合并（并入相似的已有技能）",
+}
+
+const LEARN_EXPLANATIONS: Record<ForgeOutcome, PathCopy> = {
+  admitted: {
+    what: "技能工坊从这条成功轨迹归纳出一个新技能，并已入库，之后同类请求可以凭经验直接办。",
+    how: "D5 判这类任务值得学（会反复出现、步骤固定、只是参数不同）；D6 判为新建（不是已有技能的重复）；思考模型写出说明、参数定义和技能脚本；在沙箱里用原轨迹的参数重放，结果通过检查器才入库。",
+    howLabel: "经过哪些步骤",
+    read: "冷启动的关键一步。学习成本计入总账，要靠后面的命中追回来。",
+  },
+  upgraded: {
+    what: "技能工坊产出了已有技能的新版本，并取代了旧版本。",
+    how: "修复：技能执行失败（如环境变化后脚本报错）后，根据失败上下文和新的成功轨迹改写；合并：D6 判这条和某个已有技能是同一类，把它并进去。新版本必须通过全部回归用例才生效（棘轮）。",
+    howLabel: "经过哪些步骤",
+    read: "技能在进化：之后同类请求用新版本。",
+  },
+  rejected: {
+    what: "技能工坊尝试了，但写出的技能（或新版本）没通过重放验证或回归用例。",
+    how: "归纳时直接丢弃；升级时保持旧版本不变（棘轮：只接受能被验证的改进）。",
+    howLabel: "怎么处理",
+    read: "花了学习成本但没有收获；好在不会把坏技能放进技能库。",
+  },
+  not_worth: {
+    what: "D5 判定这次任务不值得沉淀为技能（不像会反复出现、步骤固定的类型）。",
+    how: "D5 只看请求原文和工具调用序列（工具名和参数名）；概率低于阈值就不归纳，只记录。",
+    howLabel: "哪个决策点",
+    read: "省下了写技能的成本。对一次性的请求（如陷阱）是对的；对普通用例则错过了学习机会。",
+  },
+  discarded: {
+    what: "D6 判定这条轨迹已经被现有技能覆盖，丢弃，不新建也不合并。",
+    how: "D6 把\"新建技能\"\"合并到某技能\"\"丢弃\"作为选项，Jev 选中丢弃。",
+    howLabel: "哪个决策点",
+    read: "避免造出重复技能。通常出现在已有技能能处理、但这次因为别的原因回退的请求上。",
+  },
+}
+
+export function learnExplanation(forge: EvalForgeData): Explanation {
+  const copy = LEARN_EXPLANATIONS[forge.outcome]
+  return {
+    title: `学习：${LEARN_LABELS[forge.outcome] ?? forge.outcome}`,
+    ...copy,
+    facts: compact([
+      `操作：${FORGE_OPERATIONS[forge.operation] ?? forge.operation}`,
+      forge.skill && `技能：${forge.skill}${forge.version !== null ? ` v${forge.version}` : ""}`,
+      `学习花费：${formatCny(forge.cny)}、大模型 token ${formatCount(forge.llm_tokens)}、Jev 输入 token ${formatCount(forge.jev_input_tokens)}、耗时 ${formatDuration(forge.ms)}`,
+      "学习成本计入总账，不计入这一条的单次成本",
+    ]),
+  }
+}
+
+/** 这一条的明细：进度事件里已有的全部数字。 */
+export function caseFacts(item: EvalProgressData): string[] {
+  const facts: string[] = [
+    `${laneName(item.lane)} · 第 ${item.index} 条（${item.case_id}）· ${scenarioLabel(item.scenario)} · ${KIND_LABELS[item.kind] ?? item.kind}`,
+  ]
+  facts.push(item.skill ? `技能：${item.skill}${item.skill_version !== null ? ` v${item.skill_version}` : ""}` : "技能：没有用到技能")
+  if (item.path === "fast_fallback" && item.fallback_reason) {
+    facts.push(`回退原因：${FALLBACK_LABELS[item.fallback_reason]}（${item.fallback_reason}）`)
+  }
+  facts.push(`判卷：${verdictLabel(item.verdict)}${item.reasons.length ? `：${item.reasons.join("；")}` : ""}`)
+  const cost = item.cost
+  facts.push(
+    `大模型 token：${formatCount(cost.llm_tokens)}${cost.llm_cached_tokens ? `（其中缓存命中 ${formatCount(cost.llm_cached_tokens)}）` : ""}`,
+  )
+  facts.push(`Jev 输入 token：${formatCount(cost.jev_input_tokens)}`)
+  facts.push(`耗时：${formatDuration(cost.ms)}（不含等反问回答）`)
+  facts.push(`估算费用：${formatCny(cost.cny)}`)
+  if (item.forge) {
+    facts.push(
+      `之后学习：${LEARN_LABELS[item.forge.outcome] ?? item.forge.outcome}，${formatCny(item.forge.cny)}、${formatDuration(item.forge.ms)}`,
+    )
+  }
+  facts.push(
+    `累计到这一条（含学习）：${formatCny(item.cumulative.cny)}、${formatCount(item.cumulative.llm_tokens)} token、${formatDuration(item.cumulative.ms)}`,
+  )
+  if (item.error) facts.push(`出错：${item.error}`)
+  return facts
+}
+
+/** 路径标签旁 ⓘ 的内容：这种路径的含义，加上这一条的明细。 */
+export function cellExplanation(item: EvalProgressData, coldStart = false): Explanation {
+  return {
+    ...pathExplanation(item.path, item.fallback_reason, { kind: item.kind, lane: item.lane, coldStart }),
+    facts: caseFacts(item),
+  }
+}

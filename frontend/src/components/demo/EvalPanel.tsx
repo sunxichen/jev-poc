@@ -1,9 +1,29 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 
-import { SectionTitle } from "@/components/demo/primitives"
+import { InfoTip, SectionTitle } from "@/components/demo/primitives"
 import type { EvalControls } from "@/hooks/useEval"
 import { evalReportUrl } from "@/lib/api"
+import {
+  breakEvenExplanation,
+  caseColumnExplanation,
+  cellExplanation,
+  curveExplanation,
+  envChangeExplanation,
+  evalSetExplanation,
+  kindExplanation,
+  laneExplanation,
+  learnExplanation,
+  loadedExplanation,
+  metricExplanation,
+  runIdExplanation,
+  scenarioExplanation,
+  statusExplanation,
+  summaryColumnExplanation,
+  verdictExplanation,
+  verdictLabel,
+  type Explanation,
+} from "@/lib/eval-glossary"
 import { LANE_LABELS, type EvalState } from "@/lib/eval-state"
 import {
   AXIS_LABELS,
@@ -17,6 +37,7 @@ import {
   summaryRows,
   type Axis,
   type CaseCell,
+  type CaseRow,
 } from "@/lib/eval-view"
 import { cn } from "@/lib/utils"
 
@@ -79,17 +100,35 @@ function EvalHeader({ controls }: { controls: EvalControls }) {
     <section className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
         <SectionTitle>回合 6 · 后台评测</SectionTitle>
-        <span className={cn("text-small", running ? "text-brand" : "text-warm")}>{statusLine(view)}</span>
-        {view.run ? <span className="font-mono text-tiny text-silver">{view.run.run_id}</span> : null}
-        {loaded ? <span className="rounded-sm bg-tag px-1.5 py-px text-tiny text-brand">读回的运行</span> : null}
+        <span className={cn("inline-flex items-baseline gap-1 text-small", running ? "text-brand" : "text-warm")}>
+          {statusLine(view)}
+          <Tip explain={statusExplanation(view)} />
+        </span>
+        {view.run ? (
+          <span className="inline-flex items-baseline gap-1 font-mono text-tiny text-silver">
+            {view.run.run_id}
+            <Tip explain={runIdExplanation(view)} />
+          </span>
+        ) : null}
+        {loaded ? (
+          <Tip
+            explain={loadedExplanation(view)}
+            label={<span className="rounded-sm bg-tag px-1.5 py-px text-tiny text-brand">读回的运行</span>}
+          />
+        ) : null}
       </div>
       <div className="text-small leading-relaxed text-warm">
-        快通道组（先凭经验判断，会学习）和基线组（每条都从头想一遍）各自从空技能库开始，同时处理同一份评测集。
+        快通道组 <Tip explain={laneExplanation("fast")} align="start" />（先凭经验判断，会学习）和基线组{" "}
+        <Tip explain={laneExplanation("baseline")} />（每条都从头想一遍）各自从空技能库开始，同时处理同一份评测集
+        <Tip explain={evalSetExplanation(view)} />。
         评测有自己的工作目录和技能库，演示照常可用。累计成本含学习花掉的部分。
       </div>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-md bg-ivory px-3 py-2.5 text-small text-warm">
         <label className="flex items-center gap-2">
-          评测集
+          <span className="inline-flex items-baseline gap-1">
+            评测集
+            <Tip explain={evalSetExplanation(view)} align="start" />
+          </span>
           <select
             className="rounded-sm border border-line-soft bg-paper px-1.5 py-0.5 text-small text-ink"
             value={setName}
@@ -183,7 +222,10 @@ function BreakEvenRow({ state }: { state: EvalState }) {
         const text = breakEvenText(breakEven(state, axis))
         return (
           <div key={axis} className={cn("rounded-md px-3 py-2.5", text.reached ? "bg-tint" : "bg-ivory")}>
-            <div className="text-tiny text-stone">回本点 · 按{AXIS_LABELS[axis]}</div>
+            <div className="flex items-baseline gap-1 text-tiny text-stone">
+              回本点 · 按{AXIS_LABELS[axis]}
+              <Tip explain={breakEvenExplanation(state, axis)} align={axis === "cny" ? "start" : axis === "ms" ? "end" : "center"} />
+            </div>
             <div className={cn("mt-1 text-title", text.reached ? "text-brand" : "text-warm")}>{text.headline}</div>
             <div className="mt-0.5 text-tiny leading-snug text-stone">{text.detail}</div>
           </div>
@@ -200,7 +242,10 @@ function CurveChart({ state, axis }: { state: EvalState; axis: Axis }) {
   return (
     <section>
       <div className="flex items-baseline justify-between">
-        <SectionTitle>累计{AXIS_LABELS[axis]}</SectionTitle>
+        <SectionTitle className="flex items-baseline gap-1">
+          累计{AXIS_LABELS[axis]}
+          <Tip explain={curveExplanation(state, axis)} align="start" />
+        </SectionTitle>
         <span className="flex items-center gap-3 text-tiny text-stone">
           <Legend color={FAST_COLOR} label={LANE_LABELS.fast} />
           <Legend color={BASE_COLOR} label={LANE_LABELS.baseline} dashed />
@@ -277,17 +322,19 @@ function SummaryTable({ state }: { state: EvalState }) {
       <table className="mt-2 w-full border-collapse text-small">
         <thead>
           <tr className="border-b border-line text-left text-tiny text-stone">
-            <th className="py-1.5 pr-2 font-normal">指标</th>
-            <th className="py-1.5 pr-2 font-normal">目标</th>
-            <th className="py-1.5 pr-2 font-normal">{LANE_LABELS.fast}</th>
-            <th className="py-1.5 pr-2 font-normal">{LANE_LABELS.baseline}</th>
-            <th className="py-1.5 font-normal">结论</th>
+            <HeadCell label="指标" explain={summaryColumnExplanation("metric")} align="start" />
+            <HeadCell label="目标" explain={summaryColumnExplanation("target")} align="start" />
+            <HeadCell label={LANE_LABELS.fast} explain={summaryColumnExplanation("fast")} />
+            <HeadCell label={LANE_LABELS.baseline} explain={summaryColumnExplanation("baseline")} align="end" />
+            <HeadCell label="结论" explain={summaryColumnExplanation("verdict")} align="end" last />
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
             <tr key={row.key} className="border-b border-line-soft align-top">
-              <td className="py-1.5 pr-2 text-warm">{row.title}</td>
+              <td className="py-1.5 pr-2 text-warm">
+                {row.title} <Tip explain={metricExplanation(state, row.key)} align="start" />
+              </td>
               <td className="py-1.5 pr-2 whitespace-nowrap text-stone">{row.target ?? ""}</td>
               <td className="py-1.5 pr-2 text-ink">{row.fast}</td>
               <td className="py-1.5 pr-2 text-warm">{row.baseline}</td>
@@ -311,10 +358,10 @@ function CaseList({ state }: { state: EvalState }) {
         <table className="mt-2 w-full border-collapse text-small">
           <thead>
             <tr className="border-b border-line text-left text-tiny text-stone">
-              <th className="py-1.5 pr-2 font-normal">#</th>
-              <th className="py-1.5 pr-2 font-normal">请求</th>
-              <th className="py-1.5 pr-2 font-normal">{LANE_LABELS.fast}</th>
-              <th className="py-1.5 font-normal">{LANE_LABELS.baseline}</th>
+              <HeadCell label="#" explain={caseColumnExplanation("index")} align="start" />
+              <HeadCell label="请求" explain={caseColumnExplanation("request")} align="start" />
+              <HeadCell label={LANE_LABELS.fast} explain={caseColumnExplanation("fast")} align="end" />
+              <HeadCell label={LANE_LABELS.baseline} explain={caseColumnExplanation("baseline")} align="end" last />
             </tr>
           </thead>
           <tbody>
@@ -322,15 +369,14 @@ function CaseList({ state }: { state: EvalState }) {
               <tr key={row.index} className="border-b border-line-soft align-top">
                 <td className="py-1.5 pr-2 text-stone">{row.index}</td>
                 <td className="py-1.5 pr-2 text-warm">
-                  {row.envChange ? <span className="mr-1 rounded-sm bg-code px-1 text-tiny text-olive">环境变化后</span> : null}
-                  <span className="mr-1 text-tiny text-stone">{row.kind}</span>
+                  <RequestTags row={row} state={state} />
                   {row.request}
                 </td>
                 <td className="py-1.5 pr-2">
-                  <Cell cell={row.fast} />
+                  <Cell cell={row.fast} coldStart={row.coldStart} />
                 </td>
                 <td className="py-1.5">
-                  <Cell cell={row.baseline} />
+                  <Cell cell={row.baseline} coldStart={row.coldStart} />
                 </td>
               </tr>
             ))}
@@ -341,20 +387,119 @@ function CaseList({ state }: { state: EvalState }) {
   )
 }
 
-const VERDICT_LABELS = { pass: "判卷通过", fail: "判卷不通过" } as const
-
-function Cell({ cell }: { cell: CaseCell | null }) {
-  if (!cell) return <span className="text-silver">……</span>
+function RequestTags({ row, state }: { row: CaseRow; state: EvalState }) {
   return (
-    <span className="flex flex-col gap-0.5">
-      <span className={cn(cell.path === "凭经验直接办" ? "text-brand" : "text-ink")}>{cell.path}</span>
-      {cell.verdict ? (
-        <span className={cn("text-tiny", cell.verdict === "pass" ? "text-stone" : "text-warm underline decoration-dotted")}>
-          {VERDICT_LABELS[cell.verdict]}
+    <>
+      {row.envChange ? (
+        <span className="mr-1">
+          <Tip
+            explain={envChangeExplanation(state, row.envChanges)}
+            align="start"
+            label={<span className="rounded-sm bg-code px-1 text-tiny text-olive">环境变化后</span>}
+          />
         </span>
       ) : null}
-      {cell.learned ? <span className="text-tiny text-olive">{cell.learned}</span> : null}
+      <span className="mr-1">
+        <Tip
+          explain={scenarioExplanation(row.scenarioId)}
+          align="start"
+          label={<span className="rounded-sm bg-sand px-1 text-tiny whitespace-nowrap text-warm">{row.scenario}</span>}
+        />
+      </span>
+      <span className="mr-1">
+        <Tip explain={kindExplanation(row.kindId)} align="start" label={<span className={TAG_TRIGGER}>{row.kind}</span>} />
+      </span>
+    </>
+  )
+}
+
+const VERDICT_TONES = { pass: "text-stone decoration-silver", fail: "text-warm", none: "text-silver decoration-silver" } as const
+
+/** 可悬停的文字标签：虚线下划线提示这里有解释。 */
+const TAG_TRIGGER = "text-tiny text-stone underline decoration-dotted decoration-silver underline-offset-2"
+
+function Cell({ cell, coldStart }: { cell: CaseCell | null; coldStart: boolean }) {
+  if (!cell) return <span className="text-silver">……</span>
+  const { item } = cell
+  return (
+    <span className="flex flex-col gap-0.5 whitespace-nowrap">
+      <span className="inline-flex items-baseline gap-1">
+        <span className={cn(cell.path === "凭经验直接办" ? "text-brand" : "text-ink")}>{cell.path}</span>
+        <Tip explain={cellExplanation(item, coldStart)} align="end" />
+      </span>
+      <span>
+        <Tip
+          explain={verdictExplanation(cell.verdict, item.reasons)}
+          align="end"
+          label={
+            <span className={`text-tiny underline decoration-dotted underline-offset-2 ${VERDICT_TONES[cell.verdict ?? "none"]}`}>
+              {verdictLabel(cell.verdict)}
+            </span>
+          }
+        />
+      </span>
+      {cell.learned && item.forge ? (
+        <span>
+          <Tip
+            explain={learnExplanation(item.forge)}
+            align="end"
+            label={<span className="text-tiny text-olive underline decoration-dotted underline-offset-2">{cell.learned}</span>}
+          />
+        </span>
+      ) : null}
       {cell.error ? <span className="text-tiny text-warm">{cell.error}</span> : null}
+    </span>
+  )
+}
+
+function HeadCell({
+  label,
+  explain,
+  align = "center",
+  last,
+}: {
+  label: string
+  explain: Explanation
+  align?: "start" | "center" | "end"
+  last?: boolean
+}) {
+  return (
+    <th className={cn("py-1.5 font-normal whitespace-nowrap", !last && "pr-2")}>
+      <span className="inline-flex items-baseline gap-1">
+        {label}
+        <Tip explain={explain} align={align} />
+      </span>
+    </th>
+  )
+}
+
+/** 悬停解释：是什么 / 怎么算 / 怎么看，再加上本次运行的数字。 */
+function Tip({ explain, align, label }: { explain: Explanation; align?: "start" | "center" | "end"; label?: ReactNode }) {
+  return (
+    <InfoTip align={align} variant="prose" label={label}>
+      <span className="block text-body text-ink">{explain.title}</span>
+      <TipPart heading="是什么" text={explain.what} />
+      <TipPart heading={explain.howLabel ?? "怎么算"} text={explain.how} />
+      <TipPart heading="怎么看" text={explain.read} />
+      {explain.facts?.length ? (
+        <span className="mt-2 block rounded-sm bg-paper px-2 py-1.5">
+          <span className="block text-tiny text-stone">本次运行</span>
+          {explain.facts.map((fact, i) => (
+            <span key={i} className="block text-ink">
+              {fact}
+            </span>
+          ))}
+        </span>
+      ) : null}
+    </InfoTip>
+  )
+}
+
+function TipPart({ heading, text }: { heading: string; text: string }) {
+  return (
+    <span className="mt-1.5 block">
+      <span className="block text-tiny text-stone">{heading}</span>
+      <span className="block">{text}</span>
     </span>
   )
 }

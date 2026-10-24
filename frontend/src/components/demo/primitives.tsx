@@ -47,19 +47,39 @@ export function Confidence({
 
 /**
  * ⓘ：悬停显示决策编号等细节，正文里不出现。`align="end"` 时详情框右对齐图标，用在靠近屏幕
- * 右边缘的位置。详情很长时框内可以滚动；框与图标之间用透明的上边距衔接，鼠标移进框里不会关掉。
+ * 右边缘的位置；`align="start"` 左对齐，用在靠近左边缘的位置。详情很长时框内可以滚动；框与
+ * 图标之间用透明的上边距衔接，鼠标移进框里不会关掉。
+ *
+ * `variant="prose"` 用正文字体，适合长段中文说明；`label` 替换 ⓘ，让标签本身成为悬停目标。
+ * 类名不经过 cn：它把 text-tiny / text-small 这类自定义字号当成颜色，会和 text-warm 互相吞掉。
  */
-export function InfoTip({ children, align = "center" }: { children: ReactNode; align?: "center" | "end" }) {
+export function InfoTip({
+  children,
+  align = "center",
+  variant = "mono",
+  label,
+}: {
+  children: ReactNode
+  align?: "start" | "center" | "end"
+  variant?: "mono" | "prose"
+  label?: ReactNode
+}) {
   return (
-    <span className="group relative inline-flex cursor-default text-tiny text-silver">
-      ⓘ
+    <span className={`group relative inline-flex ${label === undefined ? "cursor-default text-tiny text-silver" : "cursor-help"}`}>
+      {label ?? "ⓘ"}
       <span
         className={cn(
           "absolute top-full z-30 hidden pt-1.5 group-hover:block",
-          align === "end" ? "right-0" : "left-1/2 -translate-x-1/2",
+          align === "end" ? "right-0" : align === "start" ? "left-0" : "left-1/2 -translate-x-1/2",
         )}
       >
-        <span className="block max-h-[70vh] w-[min(30rem,calc(100vw-2rem))] overflow-y-auto rounded-md border border-line bg-ivory p-2.5 font-mono text-tiny leading-relaxed whitespace-pre-wrap text-warm shadow-sm">
+        <span
+          className={`block max-h-[70vh] w-[min(30rem,calc(100vw-2rem))] overflow-y-auto rounded-md border border-line bg-ivory p-2.5 leading-relaxed text-warm shadow-sm ${
+            variant === "prose"
+              ? "text-left font-sans text-small font-normal tracking-normal whitespace-normal"
+              : "font-mono text-tiny whitespace-pre-wrap"
+          }`}
+        >
           {children}
         </span>
       </span>

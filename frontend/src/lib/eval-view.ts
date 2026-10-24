@@ -157,8 +157,22 @@ const TARGETS: { metric: string; title: string; target: string }[] = [
 
 export type Verdict = "达标" | "未达标" | "运行中" | "—"
 
+export type SummaryKey =
+  | "hit_rate"
+  | "mismatch_rate"
+  | "trap_rejection_rate"
+  | "success_rate"
+  | "hit_latency_ratio"
+  | "hit_token_ratio"
+  | "mean_cny"
+  | "mean_tokens"
+  | "mean_ms"
+  | "total_cny"
+  | "total_ms"
+  | "forge_runs"
+
 export type SummaryRow = {
-  key: string
+  key: SummaryKey
   title: string
   target: string | null
   fast: string
@@ -180,7 +194,7 @@ export function summaryRows(state: EvalState): SummaryRow[] {
   }
   const ratio = (s: EvalLaneSummaryData | null, value: (s: EvalLaneSummaryData) => string) => (s ? value(s) : "—")
   const target = (metric: string) => TARGETS.find((t) => t.metric === metric)!
-  const row = (metric: string, f: string, b: string): SummaryRow => ({
+  const row = (metric: SummaryKey, f: string, b: string): SummaryRow => ({
     key: metric,
     title: targets.get(metric)?.title ?? target(metric).title,
     target: targets.get(metric)?.target ?? target(metric).target,
@@ -266,9 +280,29 @@ export function summaryRows(state: EvalState): SummaryRow[] {
 
 // ---------------------------------------------------------------- 逐条
 
-export type CaseCell = { path: string; verdict: "pass" | "fail" | null; learned: string | null; error: string | null }
+export type CaseCell = {
+  path: string
+  verdict: "pass" | "fail" | null
+  learned: string | null
+  error: string | null
+  /** 这一条的原始进度记录，悬停明细用。 */
+  item: EvalProgressData
+}
 
-export type CaseRow = { index: number; kind: string; request: string; envChange: boolean; fast: CaseCell | null; baseline: CaseCell | null }
+export type CaseRow = {
+  index: number
+  kind: string
+  kindId: EvalProgressData["kind"]
+  scenario: string
+  scenarioId: string
+  request: string
+  envChange: boolean
+  envChanges: string[]
+  /** 这一条是它所在场景在评测集里的第一条：那时还没有这个场景的技能，只能冷启动。 */
+  coldStart: boolean
+  fast: CaseCell | null
+  baseline: CaseCell | null
+}
 
 export const KIND_LABELS: Record<string, string> = {
   normal: "普通",
@@ -277,7 +311,13 @@ export const KIND_LABELS: Record<string, string> = {
   precondition_unmet: "前置不满足",
 }
 
-function pathLabel(item: EvalProgressData): string {
+export const SCENARIO_LABELS: Record<string, string> = {
+  s1: "S1 报表",
+  s2: "S2 抽取",
+  s3: "S3 工单",
+}
+
+export function pathLabel(item: Pick<EvalProgressData, "path" | "fallback_reason">): string {
   if (item.path === "fast_hit") return "凭经验直接办"
   if (item.path === "fast_fallback") {
     return `回退：${item.fallback_reason ? FALLBACK_LABELS[item.fallback_reason] : "其他"}`
@@ -286,7 +326,7 @@ function pathLabel(item: EvalProgressData): string {
   return "从头想一遍"
 }
 
-const LEARN_LABELS: Record<string, string> = {
+export const LEARN_LABELS: Record<string, string> = {
   admitted: "学会新技能",
   upgraded: "升级技能",
   rejected: "没学成",
@@ -301,20 +341,28 @@ function cell(item: EvalProgressData | undefined): CaseCell | null {
     verdict: item.verdict,
     learned: item.forge ? `${LEARN_LABELS[item.forge.outcome] ?? item.forge.outcome}（${formatDuration(item.forge.ms)}）` : null,
     error: item.error,
+    item,
   }
 }
 
 export function caseRows(state: EvalState): CaseRow[] {
   const indexes = curve(state, "cny").map((p) => p.index)
+  const firstOfScenario = new Map<string, number>()
   return indexes.map((index) => {
     const fast = state.progress.fast.find((p) => p.index === index)
     const base = state.progress.baseline.find((p) => p.index === index)
     const any = (fast ?? base)!
+    if (!firstOfScenario.has(any.scenario)) firstOfScenario.set(any.scenario, index)
     return {
       index,
       kind: KIND_LABELS[any.kind] ?? any.kind,
+      kindId: any.kind,
+      scenario: SCENARIO_LABELS[any.scenario] ?? any.scenario.toUpperCase(),
+      scenarioId: any.scenario,
       request: any.request,
       envChange: any.env_changes_before.length > 0,
+      envChanges: any.env_changes_before,
+      coldStart: firstOfScenario.get(any.scenario) === index,
       fast: cell(fast),
       baseline: cell(base),
     }
