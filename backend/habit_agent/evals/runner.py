@@ -41,7 +41,12 @@ logger = logging.getLogger(__name__)
 
 Lane = Literal["fast", "baseline"]
 LANES: tuple[Lane, ...] = ("fast", "baseline")
-LANE_TITLES: Mapping[str, str] = {"fast": "快通道组", "baseline": "基线组"}
+LANE_TITLES: Mapping[str, str] = {"fast": "HabitAgent", "baseline": "原 Agent Loop"}
+"""表头、命令行输出等窄处用的组名。"""
+LANE_FULL_TITLES: Mapping[str, str] = {
+    "fast": "HabitAgent（快通道 + 自进化）",
+    "baseline": "原有 Agent Loop",
+}
 
 CasePath = Literal["slow", "fast_hit", "fast_fallback", "error"]
 

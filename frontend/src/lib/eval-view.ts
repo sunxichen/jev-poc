@@ -1,14 +1,19 @@
 /**
- * 评测状态 → 屏幕内容的纯函数：两组的累计曲线、回本点、汇总表、逐条结果。
+ * 评测状态 → 屏幕内容的纯函数：两组的累计曲线、学习投入回收点、汇总表、逐条结果。
  *
- * 回本点（DESIGN 16）：快通道组累计总账首次低于基线组累计总账时的用例序号。两组按用例序号
- * 配对，只比较两组都已完成的序号，所以运行中某一组跑在前面不会提前判回本。与报告
- * （report.json 的 comparison.break_even）同口径：累计值都含学习成本。
+ * 两本账：请求账是每条请求自身的单次成本之和，两组都有；学习账是技能工坊的投入，只有
+ * HabitAgent 有，是 Harness 的一次性投入，不计入任何一组的请求账。进度记录的 `cumulative`
+ * 是两本账的合计，请求账 = 合计 − `learning_*`。
+ *
+ * 学习投入回收点：请求账上的累计节省（原有 Agent Loop − HabitAgent）首次超过 HabitAgent 累计
+ * 学习投入时的用例序号。原有 Agent Loop 不学习，所以它与"HabitAgent 合计首次低于原有 Agent
+ * Loop 合计"（report.json 的 comparison.break_even）是同一个条件。两组按用例序号配对，只比较
+ * 两组都已完成的序号，运行中某一组跑在前面不会提前判收回。
  */
 
-import type { EvalLaneSummaryData, EvalProgressData, EvalTotalsData } from "@/lib/events.generated"
+import type { EvalForgeData, EvalLaneSummaryData, EvalProgressData, EvalTotalsData } from "@/lib/events.generated"
 import { FALLBACK_LABELS, formatCny } from "@/lib/demo-view"
-import { EVAL_LANES, type EvalLane, type EvalState } from "@/lib/eval-state"
+import { EVAL_LANES, LANE_LABELS, type EvalLane, type EvalState } from "@/lib/eval-state"
 
 export type Axis = "cny" | "llm_tokens" | "ms"
 
@@ -25,7 +30,7 @@ export function formatCount(value: number): string {
 }
 
 export function formatDuration(ms: number): string {
-  if (ms >= 60_000) return `${(ms / 60_000).toFixed(1)} 分钟`
+  if (Math.abs(ms) >= 60_000) return `${(ms / 60_000).toFixed(1)} 分钟`
   return `${(ms / 1000).toFixed(1)} 秒`
 }
 
@@ -46,78 +51,148 @@ function pct(value: number | null | undefined): string {
   return value === null || value === undefined ? "—" : `${(value * 100).toFixed(1)}%`
 }
 
+// ---------------------------------------------------------------- 两本账
+
+export const LEARNING_KEY: Record<Axis, "learning_cny" | "learning_llm_tokens" | "learning_ms"> = {
+  cny: "learning_cny",
+  llm_tokens: "learning_llm_tokens",
+  ms: "learning_ms",
+}
+
+/** 累计值里的请求账（合计 − 学习账）。 */
+export function requestTotal(totals: EvalTotalsData, axis: Axis): number {
+  return totals[axis] - totals[LEARNING_KEY[axis]]
+}
+
+export function learningTotal(totals: EvalTotalsData, axis: Axis): number {
+  return totals[LEARNING_KEY[axis]]
+}
+
 // ---------------------------------------------------------------- 曲线
 
-/** 一个用例序号上两组的累计值；那一组还没做到这一条时为 null。 */
-export type CurvePoint = { index: number; fast: number | null; baseline: number | null }
+/** 一个用例序号上两组的累计值；那一组还没做到这一条时为 null。`learning` 是 HabitAgent 在
+ * 这一条之后做的学习（曲线上打记号）。 */
+export type CurvePoint = { index: number; fast: number | null; baseline: number | null; learning: EvalForgeData | null }
 
-export function curve(state: EvalState, axis: Axis): CurvePoint[] {
+/** 默认只画请求账；`withLearning` 时 HabitAgent 叠上学习账（两本账合计）。 */
+export function curve(state: EvalState, axis: Axis, withLearning = false): CurvePoint[] {
   const byIndex = new Map<number, CurvePoint>()
   for (const lane of EVAL_LANES) {
     for (const item of state.progress[lane]) {
-      const point = byIndex.get(item.index) ?? { index: item.index, fast: null, baseline: null }
-      point[lane] = item.cumulative[axis]
+      const point = byIndex.get(item.index) ?? { index: item.index, fast: null, baseline: null, learning: null }
+      point[lane] = withLearning ? item.cumulative[axis] : requestTotal(item.cumulative, axis)
+      if (lane === "fast") point.learning = item.forge
       byIndex.set(item.index, point)
     }
   }
   return [...byIndex.values()].sort((a, b) => a.index - b.index)
 }
 
-// ---------------------------------------------------------------- 回本点
+// ---------------------------------------------------------------- 学习投入回收点
 
-export type BreakEven = {
-  /** 回本的用例序号；还没回本为 null。 */
+export type Recovery = {
+  /** 收回学习投入的用例序号；还没收回为 null。 */
   index: number | null
-  /** 回本之后是否一直低于基线（到目前为止）；没回本为 null。 */
-  staysBelow: boolean | null
+  /** 收回之后是否一直保持收回（到目前为止）；没收回为 null。 */
+  staysRecovered: boolean | null
   /** 两组都完成、参与比较的条数。 */
   paired: number
   total: number
   /** 运行已经结束（或是读回的结果），结论不会再变。 */
   final: boolean
+  /** 最后一条两组都完成的序号；下面两个数是到这一条为止的累计。 */
+  at: number | null
+  learning: number
+  /** 请求账上的累计节省：原有 Agent Loop 请求账 − HabitAgent 请求账。 */
+  savings: number
+  /** 命中用例平均每条节省（原有 Agent Loop 同一条的单次成本 − HabitAgent 的）；还没有命中为 null。 */
+  meanHitSaving: number | null
+  /** 推算：按平均每条命中节省，还要多少条命中才收回。已收回或推算不出（命中没有节省）为 null。 */
+  hitsToRecover: number | null
 }
 
-export function breakEven(state: EvalState, axis: Axis): BreakEven {
-  const paired = curve(state, axis).filter(
-    (p): p is { index: number; fast: number; baseline: number } => p.fast !== null && p.baseline !== null,
-  )
-  const below = paired.map((p) => p.fast < p.baseline)
-  const first = below.indexOf(true)
+export function recovery(state: EvalState, axis: Axis): Recovery {
+  const base = new Map(state.progress.baseline.map((item) => [item.index, item]))
+  const paired = state.progress.fast.filter((item) => base.has(item.index))
+  const savings = paired.map((item) => requestTotal(base.get(item.index)!.cumulative, axis) - requestTotal(item.cumulative, axis))
+  const learning = paired.map((item) => learningTotal(item.cumulative, axis))
+  const recovered = savings.map((saved, i) => saved > learning[i])
+  const first = recovered.indexOf(true)
+  const perHit = paired
+    .filter((item) => item.path === "fast_hit")
+    .map((item) => base.get(item.index)!.cost[axis] - item.cost[axis])
+  const meanHitSaving = perHit.length ? perHit.reduce((a, b) => a + b, 0) / perHit.length : null
+  const last = paired.length - 1
+  const gap = last >= 0 ? learning[last] - savings[last] : null
+  const hitsToRecover =
+    gap !== null && gap >= 0 && meanHitSaving !== null && meanHitSaving > 0 ? Math.max(1, Math.ceil(gap / meanHitSaving)) : null
   return {
     index: first >= 0 ? paired[first].index : null,
-    staysBelow: first >= 0 ? below.slice(first).every(Boolean) : null,
+    staysRecovered: first >= 0 ? recovered.slice(first).every(Boolean) : null,
     paired: paired.length,
     total: state.run?.total ?? 0,
     final: state.status !== "running",
+    at: last >= 0 ? paired[last].index : null,
+    learning: last >= 0 ? learning[last] : 0,
+    savings: last >= 0 ? savings[last] : 0,
+    meanHitSaving,
+    hitsToRecover,
   }
 }
 
-export type BreakEvenText = { headline: string; detail: string; reached: boolean }
+export type RecoveryText = {
+  headline: string
+  detail: string
+  reached: boolean
+  /** 学习投入、请求账累计节省。 */
+  facts: string[]
+  /** 推算还要多少条命中（已收回时是结余）；还没有可比的用例为 null。 */
+  projection: string | null
+}
 
-export function breakEvenText(point: BreakEven): BreakEvenText {
+export function recoveryText(point: Recovery, axis: Axis): RecoveryText {
+  const fmt = (value: number) => formatAxis(axis, value)
+  const facts =
+    point.at === null
+      ? []
+      : [`学习投入 ${fmt(point.learning)}`, `请求账累计节省 ${fmt(point.savings)}（到第 ${point.at} 条）`]
+  const recoveredNow = point.at !== null && point.savings > point.learning
+  let projection: string | null = null
+  if (point.at !== null) {
+    if (recoveredNow) projection = `已收回，请求账多省 ${fmt(point.savings - point.learning)}`
+    else if (point.hitsToRecover !== null) {
+      projection = `推算：命中平均每条省 ${fmt(point.meanHitSaving!)}，还要约 ${point.hitsToRecover} 条命中`
+    } else projection = point.meanHitSaving === null ? "推算不出：还没有命中" : "推算不出：命中没有省下这一项"
+  }
   if (point.index !== null) {
     return {
       reached: true,
-      headline: `第 ${point.index} 条回本`,
-      detail: point.staysBelow
-        ? "从这一条起，快通道组的累计成本一直低于基线组。"
-        : "这一条首次低于基线组，之后又回到了基线组之上。",
+      headline: `第 ${point.index} 条收回`,
+      detail: point.staysRecovered
+        ? "从这一条起，请求账上省下的一直多于学习投入。"
+        : "这一条首次收回，之后请求账的节省又少于学习投入。",
+      facts,
+      projection,
     }
   }
   if (point.paired === 0) {
-    return { reached: false, headline: "尚未回本", detail: "两组都完成第 1 条后开始对比。" }
+    return { reached: false, headline: "尚未收回", detail: "两组都完成第 1 条后开始对比。", facts, projection }
   }
   if (!point.final) {
     return {
       reached: false,
-      headline: "尚未回本",
-      detail: `已对比 ${point.paired} / ${point.total} 条，快通道组的累计成本仍高于基线组。`,
+      headline: "尚未收回",
+      detail: `已对比 ${point.paired} / ${point.total} 条，请求账上省下的还不够抵学习投入。`,
+      facts,
+      projection,
     }
   }
   return {
     reached: false,
-    headline: "尚未回本",
-    detail: `${point.paired} 条内快通道组的累计成本一直高于基线组：学习花掉的成本还没有被命中省下来的追回。`,
+    headline: `${point.paired} 条内未收回`,
+    detail: "请求账上省下的还不够抵学习投入。",
+    facts,
+    projection,
   }
 }
 
@@ -167,8 +242,8 @@ export type SummaryKey =
   | "mean_cny"
   | "mean_tokens"
   | "mean_ms"
-  | "total_cny"
-  | "total_ms"
+  | "request_account"
+  | "learning_account"
   | "forge_runs"
 
 export type SummaryRow = {
@@ -252,19 +327,19 @@ export function summaryRows(state: EvalState): SummaryRow[] {
       verdict: null,
     },
     {
-      key: "total_cny",
-      title: "总账：费用（元，其中学习）",
+      key: "request_account",
+      title: "请求账：费用 · 耗时",
       target: null,
-      fast: fastTotal ? `${formatCny(fastTotal.cny)}（${formatCny(fastTotal.learning_cny)}）` : "—",
-      baseline: baseTotal ? `${formatCny(baseTotal.cny)}（${formatCny(baseTotal.learning_cny)}）` : "—",
+      fast: fastTotal ? requestAccount(fastTotal) : "—",
+      baseline: baseTotal ? requestAccount(baseTotal) : "—",
       verdict: null,
     },
     {
-      key: "total_ms",
-      title: "总账：耗时（其中学习）",
+      key: "learning_account",
+      title: "学习账：费用 · 耗时",
       target: null,
-      fast: fastTotal ? `${formatDuration(fastTotal.ms)}（${formatDuration(fastTotal.learning_ms)}）` : "—",
-      baseline: baseTotal ? `${formatDuration(baseTotal.ms)}（${formatDuration(baseTotal.learning_ms)}）` : "—",
+      fast: fastTotal ? learningAccount(fastTotal) : "—",
+      baseline: baseTotal ? (learnedNothing(baseTotal) ? "不学习" : learningAccount(baseTotal)) : "—",
       verdict: null,
     },
     {
@@ -276,6 +351,18 @@ export function summaryRows(state: EvalState): SummaryRow[] {
       verdict: null,
     },
   ]
+}
+
+function requestAccount(totals: EvalTotalsData): string {
+  return `${formatCny(requestTotal(totals, "cny"))} · ${formatDuration(requestTotal(totals, "ms"))}`
+}
+
+function learningAccount(totals: EvalTotalsData): string {
+  return `${formatCny(totals.learning_cny)} · ${formatDuration(totals.learning_ms)}`
+}
+
+function learnedNothing(totals: EvalTotalsData): boolean {
+  return totals.learning_cny === 0 && totals.learning_ms === 0 && totals.learning_llm_tokens === 0
 }
 
 // ---------------------------------------------------------------- 逐条
@@ -373,7 +460,7 @@ export function caseRows(state: EvalState): CaseRow[] {
 export function statusLine(state: EvalState): string {
   const run = state.run
   if (!run) return "还没有评测结果"
-  const done = EVAL_LANES.map((lane) => `${lane === "fast" ? "快通道组" : "基线组"} ${laneDone(state, lane)}/${run.total}`).join(" · ")
+  const done = EVAL_LANES.map((lane) => `${LANE_LABELS[lane]} ${laneDone(state, lane)}/${run.total}`).join(" · ")
   switch (state.status) {
     case "running":
       return `运行中 · ${done}`

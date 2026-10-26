@@ -8,7 +8,6 @@ import {
   FALLBACK_REASONS,
   FORGE_OUTCOMES,
   VERDICTS,
-  breakEvenExplanation,
   caseColumnExplanation,
   caseFacts,
   cellExplanation,
@@ -21,6 +20,7 @@ import {
   loadedExplanation,
   metricExplanation,
   pathExplanation,
+  recoveryExplanation,
   runIdExplanation,
   scenarioExplanation,
   scenarioLabel,
@@ -192,7 +192,7 @@ describe("评测页悬停解释：每种取值都有解释", () => {
     expectFilled(scenarioExplanation("s9"))
   })
 
-  it("页头、两组、列头、回本点和曲线都有解释", () => {
+  it("页头、两组、列头、回收点和曲线都有解释", () => {
     const state = loaded()
     for (const lane of ["fast", "baseline"] as const) expectFilled(laneExplanation(lane))
     for (const e of [loadedExplanation(state), runIdExplanation(state), statusExplanation(state), evalSetExplanation(state)]) {
@@ -201,8 +201,9 @@ describe("评测页悬停解释：每种取值都有解释", () => {
     for (const column of ["metric", "target", "fast", "baseline", "verdict"] as const) expectFilled(summaryColumnExplanation(column))
     for (const column of ["index", "request", "fast", "baseline"] as const) expectFilled(caseColumnExplanation(column))
     for (const axis of ["cny", "llm_tokens", "ms"] as Axis[]) {
-      expectFilled(breakEvenExplanation(state, axis))
+      expectFilled(recoveryExplanation(state, axis))
       expectFilled(curveExplanation(state, axis))
+      expectFilled(curveExplanation(state, axis, true))
     }
   })
 
@@ -218,7 +219,7 @@ describe("评测页悬停解释：每种取值都有解释", () => {
     })
     for (const row of summaryRows(empty)) expectFilled(metricExplanation(empty, row.key))
     expectFilled(evalSetExplanation(empty))
-    expectFilled(breakEvenExplanation(empty, "cny"))
+    expectFilled(recoveryExplanation(empty, "cny"))
   })
 })
 
@@ -234,20 +235,53 @@ describe("评测页悬停解释：带上本次运行的数字", () => {
   it("指标说明带分子分母和结论", () => {
     const state = loaded()
     expect(metricExplanation(state, "hit_rate").facts).toEqual([
-      "快通道组：2 / 3 = 66.7%",
+      "HabitAgent：2 / 3 = 66.7%",
       "去掉每个场景第一条（冷启动）后：100.0%",
       "结论：达标（目标 ≥ 60%）",
     ])
-    expect(metricExplanation(state, "success_rate").facts).toContain("基线组：2 / 3 = 66.7%")
+    expect(metricExplanation(state, "success_rate").facts).toContain("原有 Agent Loop：2 / 3 = 66.7%")
     expect(metricExplanation(state, "hit_latency_ratio").facts).toEqual(["本次：35.0%", "结论：未达标（目标 ≤ 20%）"])
-    expect(metricExplanation(state, "total_cny").facts).toEqual(["快通道组 ¥0.0900，其中学习 ¥0.0400", "基线组 ¥0.1200"])
+    expect(metricExplanation(state, "request_account").facts).toEqual([
+      "HabitAgent ¥0.0500、30.0 秒、大模型 token 50,000",
+      "原有 Agent Loop ¥0.1200、2.0 分钟、大模型 token 120,000",
+    ])
+    expect(metricExplanation(state, "learning_account").facts).toEqual([
+      "HabitAgent ¥0.0400、1.0 分钟、大模型 token 40,000",
+      "技能工坊 1 次",
+      "原有 Agent Loop 不学习",
+    ])
+    expect(metricExplanation(state, "learning_account").read).toContain("ADR-0005")
   })
 
-  it("回本点说明给出回本序号、是否一直低于基线和两组累计值", () => {
-    const facts = breakEvenExplanation(loaded(), "llm_tokens").facts!
-    expect(facts[0]).toBe("第 2 条首次低于基线组，之后又回到了基线组之上")
-    expect(facts[1]).toBe("到第 4 条：快通道组累计 80,000，基线组累计 80,000")
-    expect(curveExplanation(loaded(), "llm_tokens").facts).toContain("快通道组在第 1、3 条之后进了技能工坊")
+  it("组名用 HabitAgent（快通道 + 自进化）和原有 Agent Loop，不再出现快通道组 / 基线组", () => {
+    expect(laneExplanation("fast").title).toBe("HabitAgent（快通道 + 自进化）")
+    expect(laneExplanation("baseline").title).toBe("原有 Agent Loop")
+    const state = loaded()
+    const all = JSON.stringify([
+      laneExplanation("fast"),
+      laneExplanation("baseline"),
+      ...summaryRows(state).map((r) => metricExplanation(state, r.key)),
+      ...(["cny", "llm_tokens", "ms"] as Axis[]).flatMap((axis) => [recoveryExplanation(state, axis), curveExplanation(state, axis)]),
+      ...(["metric", "target", "fast", "baseline", "verdict"] as const).map(summaryColumnExplanation),
+      ...(["index", "request", "fast", "baseline"] as const).map(caseColumnExplanation),
+      ...caseRows(state).flatMap((r) => [r.fast, r.baseline].map((c) => cellExplanation(c!.item, r.coldStart))),
+    ])
+    expect(all).not.toMatch(/快通道组|基线组|其中学习|回本/)
+  })
+
+  it("回收点说明给出回收序号、学习投入、累计节省和推算", () => {
+    // 请求账 token = 合计 − 学习 40000：HabitAgent −20000 −10000 20000 40000，原 Loop 20000 40000 60000 80000
+    // → 节省 40000 50000 40000 40000，只有第 2 条超过学习投入；命中第 2 条两组单次成本相同
+    const facts = recoveryExplanation(loaded(), "llm_tokens").facts!
+    expect(facts).toEqual([
+      "第 2 条首次收回，之后请求账的节省又少于学习投入",
+      "学习投入 40,000",
+      "请求账累计节省 40,000（到第 4 条）",
+      "命中用例平均每条省 0",
+      "推算不出：命中没有省下这一项",
+    ])
+    expect(curveExplanation(loaded(), "llm_tokens").facts).toContain("HabitAgent 在第 1、3 条之后学习（曲线上的菱形记号）")
+    expect(curveExplanation(loaded(), "llm_tokens", true).facts![0]).toBe("现在显示：HabitAgent 叠上了学习账（含学习）")
   })
 
   it("单元格明细列出技能、回退原因、判卷、token、Jev、耗时、费用和学习", () => {
@@ -260,7 +294,7 @@ describe("评测页悬停解释：带上本次运行的数字", () => {
     ])
     const facts = caseFacts(rows[2].fast!.item)
     expect(facts).toEqual([
-      "快通道组 · 第 3 条（c003）· S1 报表 · 普通",
+      "HabitAgent · 第 3 条（c003）· S1 报表 · 普通",
       "技能：没有用到技能",
       "回退原因：技能脚本出错（exec_error）",
       "判卷：判卷通过",
@@ -269,7 +303,8 @@ describe("评测页悬停解释：带上本次运行的数字", () => {
       "耗时：4.2 秒（不含等反问回答）",
       "估算费用：¥0.0120",
       "之后学习：升级技能，¥0.0400、1.0 分钟",
-      "累计到这一条（含学习）：¥0.1500、60,000 token、1.5 分钟",
+      "累计请求账到这一条：¥0.1100、20,000 token、30.0 秒",
+      "累计学习账到这一条：¥0.0400、40,000 token、1.0 分钟",
     ])
     const hit = cellExplanation(rows[1].fast!.item)
     expect(hit.title).toBe("凭经验直接办")

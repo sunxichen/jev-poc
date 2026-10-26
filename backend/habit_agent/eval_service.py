@@ -26,7 +26,13 @@ from typing import Any, Literal
 
 from habit_agent.decision import WallClock, utc_now
 from habit_agent.evals.eval_set import EvalSet
-from habit_agent.evals.report import build_report, case_rows, summarize, write_report
+from habit_agent.evals.report import (
+    REPORT_FORMAT,
+    build_report,
+    case_rows,
+    summarize,
+    write_report,
+)
 from habit_agent.evals.runner import LANES, CaseResult, EvalRun, EvalRunner, Lane, OnCase
 from habit_agent.events import EventType
 from habit_agent.pricing import DEFAULT_PRICING, Pricing
@@ -538,7 +544,8 @@ class BackgroundEval:
             raise EvalNotFinished(run_id)
         if not self._report_is_current(path):
             # 命令行中途退出的运行没有报告：按已完成的用例补一份。单价表变过（例如旧报告
-            # 还是美元）时按当前单价表重算，逐条结果不变，不需要重新调用模型
+            # 还是美元）或报告格式变过（例如总账还没拆成两本账）时重算，逐条结果不变，
+            # 不需要重新调用模型
             write_report(EvalRun.load(path), path, self._pricing)
         return path
 
@@ -547,10 +554,12 @@ class BackgroundEval:
         if not json_path.exists() or not (path / "report.md").exists():
             return False
         try:
-            saved = json.loads(json_path.read_text(encoding="utf-8")).get("pricing")
+            saved = json.loads(json_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return False
-        return saved == self._pricing.to_dict()
+        return (
+            saved.get("pricing") == self._pricing.to_dict() and saved.get("format") == REPORT_FORMAT
+        )
 
     def _run_dir(self, run_id: str) -> Path:
         path = self._runs_dir / run_id

@@ -461,7 +461,7 @@ class EvalCaseCostData(_Model):
 
 
 class EvalForgeData(_Model):
-    """技能工坊在这条用例之后做的工作，成本计入总账，不计入单次成本。"""
+    """技能工坊在这条用例之后做的工作，成本记在学习账上，不计入单次成本（请求账）。"""
 
     operation: ForgeOperation
     outcome: ForgeOutcome
@@ -475,10 +475,10 @@ class EvalForgeData(_Model):
 
 
 class EvalTotalsData(_Model):
-    """一组的累计总账（DESIGN 16：慢通道 + 快通道 + 技能工坊 + 决策后端）。
-    `cny`（元）/ `llm_tokens` / `ms` 与 report.json 逐条明细的 `cumulative` 同口径（含学习），
-    回本点按它们比较；
-    `learning_*` 是其中技能工坊的部分；`jev_input_tokens` 是请求内与学习的 Jev 输入 token 之和。"""
+    """一组的累计合计（DESIGN 16 的总账 = 请求账 + 学习账）。
+    `cny`（元）/ `llm_tokens` / `ms` 与 report.json 逐条明细的 `cumulative` 同口径（含学习）；
+    `learning_*` 是学习账（技能工坊）；请求账 = 合计 − 学习账。
+    `jev_input_tokens` 是请求内与学习的 Jev 输入 token 之和。"""
 
     cny: float
     llm_tokens: int
@@ -555,7 +555,8 @@ class EvalTargetData(_Model):
 
 
 class EvalAxesData(_Model):
-    """按三个口径分别给出的回本点（用例序号，未回本为空）：费用（元）、大模型 token、耗时。"""
+    """按三个口径分别给出的学习投入回收点（用例序号，未收回为空）：费用（元）、大模型 token、
+    耗时。"""
 
     cny: int | None
     llm_tokens: int | None
@@ -563,7 +564,7 @@ class EvalAxesData(_Model):
 
 
 class EvalStaysBelowData(_Model):
-    """回本之后是否一直低于基线（未回本为空）。"""
+    """收回学习投入之后是否一直保持收回（未收回为空）。"""
 
     cny: bool | None
     llm_tokens: bool | None
@@ -577,7 +578,7 @@ class EvalLaneReportData(_Model):
 
 
 class EvalSummaryData(_Model):
-    """评测报告摘要（report.json 第 1 遍）：两组的汇总与总账、回本点、命中比值和目标对照。
+    """评测报告摘要（report.json 第 1 遍）：两组的汇总与合计、学习投入回收点、命中比值和目标对照。
     只跑了一组时 `break_even` / `stays_below` 为空。"""
 
     lanes: list[EvalLaneReportData]

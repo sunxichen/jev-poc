@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { reduceEvents } from "@/lib/demo-state"
 import type { EvalLaneSummaryData, EvalProgressData, EvalSummaryData } from "@/lib/events.generated"
 import { evalFromSnapshot, type EvalLane } from "@/lib/eval-state"
-import { AXIS_LABELS, breakEven, breakEvenText, caseRows, curve, formatTick, statusLine, summaryRows } from "@/lib/eval-view"
+import { AXIS_LABELS, caseRows, curve, formatTick, recovery, recoveryText, statusLine, summaryRows } from "@/lib/eval-view"
 import { EventScript } from "@/test/fixtures"
 
 const RUN = "s1-smoke-n4-20261021-093000"
@@ -38,7 +38,7 @@ function laneSummary(partial: Partial<EvalLaneSummaryData> = {}): EvalLaneSummar
 function progress(
   lane: EvalLane,
   index: number,
-  cumulative: { cny: number; llm_tokens?: number; ms?: number; learning_cny?: number },
+  cumulative: { cny: number; llm_tokens?: number; ms?: number; learning_cny?: number; learning_ms?: number },
   extra: Partial<EvalProgressData> = {},
 ): EvalProgressData {
   return {
@@ -68,7 +68,7 @@ function progress(
       jev_input_tokens: 0,
       learning_cny: cumulative.learning_cny ?? 0,
       learning_llm_tokens: 0,
-      learning_ms: 0,
+      learning_ms: cumulative.learning_ms ?? 0,
     },
     summary: laneSummary({ cases: index, checked: index, passed: index }),
     ...extra,
@@ -106,18 +106,18 @@ describe("后台评测：进度事件 → 累计曲线", () => {
     expect(state.status).toBe("running")
     expect(state.run?.run_id).toBe(RUN)
     expect(curve(state, "cny")).toEqual([])
-    expect(statusLine(state)).toBe("运行中 · 快通道组 0/4 · 基线组 0/4")
+    expect(statusLine(state)).toBe("运行中 · HabitAgent 0/4 · 原 Agent Loop 0/4")
   })
 
   it("每条进度按用例序号落到曲线上，两组按序号配对", () => {
     const state = reduceEvents(fullRun().events).eval
     expect(curve(state, "cny")).toEqual([
-      { index: 1, fast: 0.05, baseline: 0.03 },
-      { index: 2, fast: 0.07, baseline: 0.06 },
-      { index: 3, fast: 0.08, baseline: 0.09 },
-      { index: 4, fast: 0.09, baseline: 0.12 },
+      { index: 1, fast: 0.05, baseline: 0.03, learning: null },
+      { index: 2, fast: 0.07, baseline: 0.06, learning: null },
+      { index: 3, fast: 0.08, baseline: 0.09, learning: null },
+      { index: 4, fast: 0.09, baseline: 0.12, learning: null },
     ])
-    expect(curve(state, "llm_tokens")[0]).toEqual({ index: 1, fast: 50000, baseline: 30000 })
+    expect(curve(state, "llm_tokens")[0]).toEqual({ index: 1, fast: 50000, baseline: 30000, learning: null })
   })
 
   it("一组跑在前面时另一组的点留空", () => {
@@ -127,10 +127,22 @@ describe("后台评测：进度事件 → 累计曲线", () => {
       .emit("eval_progress", progress("baseline", 1, { cny: 0.03 }))
     const state = reduceEvents(script.events).eval
     expect(curve(state, "cny")).toEqual([
-      { index: 1, fast: 0.05, baseline: 0.03 },
-      { index: 2, fast: 0.06, baseline: null },
+      { index: 1, fast: 0.05, baseline: 0.03, learning: null },
+      { index: 2, fast: 0.06, baseline: null, learning: null },
     ])
-    expect(statusLine(state)).toBe("运行中 · 快通道组 2/4 · 基线组 1/4")
+    expect(statusLine(state)).toBe("运行中 · HabitAgent 2/4 · 原 Agent Loop 1/4")
+  })
+
+  it("默认只画请求账，学习那条打记号；含学习时叠上学习账", () => {
+    const forge = { operation: "distill", outcome: "admitted", skill: "s1_report", version: 1, llm_tokens: 40000, jev_input_tokens: 900, ms: 60000, cny: 0.04 } as const
+    const script = started(new EventScript())
+      .emit("eval_progress", progress("fast", 1, { cny: 0.05, learning_cny: 0.04 }, { forge }))
+      .emit("eval_progress", progress("baseline", 1, { cny: 0.03 }))
+    const state = reduceEvents(script.events).eval
+    const [requestOnly] = curve(state, "cny")
+    expect(requestOnly.fast).toBeCloseTo(0.01)
+    expect(requestOnly).toMatchObject({ baseline: 0.03, learning: forge })
+    expect(curve(state, "cny", true)[0]).toMatchObject({ fast: 0.05, baseline: 0.03, learning: forge })
   })
 
   it("别的运行的进度和重复的进度不改变曲线", () => {
@@ -155,50 +167,90 @@ describe("后台评测：进度事件 → 累计曲线", () => {
   })
 })
 
-describe("后台评测：回本点", () => {
-  it("快通道组累计成本首次低于基线组的那一条是回本点", () => {
-    const state = reduceEvents(fullRun().events).eval
-    const point = breakEven(state, "cny")
-    expect(point).toEqual({ index: 3, staysBelow: true, paired: 4, total: 4, final: false })
-    expect(breakEvenText(point)).toMatchObject({ reached: true, headline: "第 3 条回本" })
+describe("后台评测：学习投入回收点", () => {
+  it("请求账累计节省首次超过学习投入的那一条是回收点", () => {
+    // 学习 0.04 在第 1 条；请求账：HabitAgent 0.03 0.035 0.04 0.045，原 Loop 0.03 0.06 0.09 0.12
+    // 节省 0 0.025 0.05 0.075 → 第 3 条首次超过 0.04
+    const script = started(new EventScript())
+    ;[0.07, 0.075, 0.08, 0.085].forEach((cny, i) => {
+      const hit = i > 0 ? { cost: { llm_tokens: 0, llm_cached_tokens: 0, jev_input_tokens: 300, ms: 500, cny: 0.005 } } : {}
+      script.emit("eval_progress", progress("fast", i + 1, { cny, learning_cny: 0.04 }, hit))
+      script.emit("eval_progress", progress("baseline", i + 1, { cny: 0.03 * (i + 1) }, { cost: { llm_tokens: 1000, llm_cached_tokens: 0, jev_input_tokens: 0, ms: 1000, cny: 0.03 } }))
+    })
+    const state = reduceEvents(script.events).eval
+    const point = recovery(state, "cny")
+    expect(point).toMatchObject({ index: 3, staysRecovered: true, paired: 4, total: 4, final: false, at: 4, hitsToRecover: null })
+    expect(point.learning).toBeCloseTo(0.04)
+    expect(point.savings).toBeCloseTo(0.075)
+    expect(point.meanHitSaving).toBeCloseTo(0.025)
+    const text = recoveryText(point, "cny")
+    expect(text).toMatchObject({ reached: true, headline: "第 3 条收回" })
+    expect(text.facts).toEqual(["学习投入 ¥0.0400", "请求账累计节省 ¥0.0750（到第 4 条）"])
+    expect(text.projection).toBe("已收回，请求账多省 ¥0.0350")
   })
 
-  it("只比较两组都完成的序号：基线组还没做到时不提前判回本", () => {
+  it("与旧的回本点（含学习的累计首次低于原 Loop）结果相同", () => {
+    const state = reduceEvents(fullRun().events).eval
+    for (const axis of ["cny", "llm_tokens", "ms"] as const) {
+      const old = curve(state, axis, true).find((p) => p.fast! < p.baseline!)?.index ?? null
+      expect(recovery(state, axis).index).toBe(old)
+    }
+    expect(recovery(state, "cny")).toMatchObject({ index: 3, staysRecovered: true })
+  })
+
+  it("只比较两组都完成的序号：原 Loop 还没做到时不提前判收回", () => {
     const script = started(new EventScript())
       .emit("eval_progress", progress("fast", 1, { cny: 0.05 }))
       .emit("eval_progress", progress("baseline", 1, { cny: 0.03 }))
       .emit("eval_progress", progress("fast", 2, { cny: 0.051 }))
-    const point = breakEven(reduceEvents(script.events).eval, "cny")
+    const point = recovery(reduceEvents(script.events).eval, "cny")
     expect(point.index).toBeNull()
     expect(point.paired).toBe(1)
-    expect(breakEvenText(point)).toEqual({
+    expect(recoveryText(point, "cny")).toMatchObject({
       reached: false,
-      headline: "尚未回本",
-      detail: "已对比 1 / 4 条，快通道组的累计成本仍高于基线组。",
+      headline: "尚未收回",
+      detail: "已对比 1 / 4 条，请求账上省下的还不够抵学习投入。",
     })
   })
 
   it("一条都没配对时提示等两组完成第 1 条", () => {
     const state = reduceEvents(started(new EventScript()).events).eval
-    expect(breakEvenText(breakEven(state, "cny")).detail).toBe("两组都完成第 1 条后开始对比。")
+    const text = recoveryText(recovery(state, "cny"), "cny")
+    expect(text).toMatchObject({ detail: "两组都完成第 1 条后开始对比。", facts: [], projection: null })
   })
 
-  it("跑完仍没回本：如实说学习成本还没追回", () => {
+  it("跑完仍没收回：给出学习投入、累计节省，并按命中平均节省推算还要多少条", () => {
+    // 学习 0.04；请求账 HabitAgent 0.01 0.012，原 Loop 0.01 0.02 → 节省 0.008；
+    // 命中第 2 条省 0.01 - 0.002 = 0.008 → 缺口 0.032 / 0.008 = 4 条
     const script = started(new EventScript(), RUN, 2)
       .emit("eval_progress", progress("fast", 1, { cny: 0.05, learning_cny: 0.04 }))
       .emit("eval_progress", progress("baseline", 1, { cny: 0.01 }))
-      .emit("eval_progress", progress("fast", 2, { cny: 0.051 }))
+      .emit(
+        "eval_progress",
+        progress("fast", 2, { cny: 0.052, learning_cny: 0.04 }, { cost: { llm_tokens: 0, llm_cached_tokens: 0, jev_input_tokens: 300, ms: 500, cny: 0.002 } }),
+      )
       .emit("eval_progress", progress("baseline", 2, { cny: 0.02 }))
       .emit("eval_finished", { run_id: RUN, status: "finished", error: null, summary: null })
-    const state = reduceEvents(script.events).eval
-    const point = breakEven(state, "cny")
-    expect(point).toEqual({ index: null, staysBelow: null, paired: 2, total: 2, final: true })
-    expect(breakEvenText(point).detail).toBe(
-      "2 条内快通道组的累计成本一直高于基线组：学习花掉的成本还没有被命中省下来的追回。",
-    )
+    const point = recovery(reduceEvents(script.events).eval, "cny")
+    expect(point).toMatchObject({ index: null, staysRecovered: null, paired: 2, total: 2, final: true, hitsToRecover: 4 })
+    const text = recoveryText(point, "cny")
+    expect(text).toMatchObject({ reached: false, headline: "2 条内未收回", detail: "请求账上省下的还不够抵学习投入。" })
+    expect(text.facts).toEqual(["学习投入 ¥0.0400", "请求账累计节省 ¥0.0080（到第 2 条）"])
+    expect(text.projection).toBe("推算：命中平均每条省 ¥0.0080，还要约 4 条命中")
   })
 
-  it("回本后又回到基线之上时如实说明", () => {
+  it("命中没有节省时说推算不出", () => {
+    const script = started(new EventScript(), RUN, 2)
+      .emit("eval_progress", progress("fast", 1, { cny: 0.05, ms: 70000, learning_ms: 60000 }))
+      .emit("eval_progress", progress("baseline", 1, { cny: 0.01, ms: 10000 }))
+      .emit("eval_progress", progress("fast", 2, { cny: 0.06, ms: 71000, learning_ms: 60000 }))
+      .emit("eval_progress", progress("baseline", 2, { cny: 0.02, ms: 11000 }))
+    const point = recovery(reduceEvents(script.events).eval, "ms")
+    expect(point).toMatchObject({ index: null, meanHitSaving: 0, hitsToRecover: null })
+    expect(recoveryText(point, "ms").projection).toBe("推算不出：命中没有省下这一项")
+  })
+
+  it("收回后又跌回时如实说明", () => {
     const script = started(new EventScript(), RUN, 3)
     ;[
       [0.03, 0.03],
@@ -208,19 +260,19 @@ describe("后台评测：回本点", () => {
       script.emit("eval_progress", progress("fast", i + 1, { cny: fast }))
       script.emit("eval_progress", progress("baseline", i + 1, { cny: base }))
     })
-    const point = breakEven(reduceEvents(script.events).eval, "cny")
+    const point = recovery(reduceEvents(script.events).eval, "cny")
     expect(point.index).toBe(2)
-    expect(point.staysBelow).toBe(false)
-    expect(breakEvenText(point).detail).toBe("这一条首次低于基线组，之后又回到了基线组之上。")
+    expect(point.staysRecovered).toBe(false)
+    expect(recoveryText(point, "cny").detail).toBe("这一条首次收回，之后请求账的节省又少于学习投入。")
   })
 
-  it("按口径分别判定：金额回本不代表耗时回本", () => {
+  it("按口径分别判定：费用收回不代表耗时收回", () => {
     const script = started(new EventScript(), RUN, 1)
       .emit("eval_progress", progress("fast", 1, { cny: 0.01, ms: 90000 }))
       .emit("eval_progress", progress("baseline", 1, { cny: 0.02, ms: 30000 }))
     const state = reduceEvents(script.events).eval
-    expect(breakEven(state, "cny").index).toBe(1)
-    expect(breakEven(state, "ms").index).toBeNull()
+    expect(recovery(state, "cny").index).toBe(1)
+    expect(recovery(state, "ms").index).toBeNull()
   })
 })
 
@@ -260,7 +312,9 @@ describe("后台评测：汇总表与读回的运行", () => {
     expect(rows.trap_rejection_rate.verdict).toBe("—")
     expect(rows.success_rate).toMatchObject({ fast: "100.0%（4/4）", baseline: "75.0%（3/4）" })
     expect(rows.hit_token_ratio.fast).toBe("12.0%")
-    expect(rows.total_cny).toMatchObject({ fast: "¥0.0900（¥0.0400）", baseline: "¥0.1200（¥0）" })
+    expect(rows.request_account).toMatchObject({ title: "请求账：费用 · 耗时", fast: "¥0.0500 · 30.0 秒", baseline: "¥0.1200 · 2.0 分钟" })
+    expect(rows.learning_account).toMatchObject({ title: "学习账：费用 · 耗时", fast: "¥0.0400 · 1.0 分钟", baseline: "不学习" })
+    expect(summaryRows(state).some((r) => r.title.includes("其中学习"))).toBe(false)
     expect(rows.mean_cny).toMatchObject({ title: "单次成本：平均费用（元）", fast: "¥0.0100" })
     expect(AXIS_LABELS.cny).toBe("估算费用（元）")
     expect(formatTick("cny", 0.25)).toBe("¥0.25")
@@ -285,7 +339,7 @@ describe("后台评测：汇总表与读回的运行", () => {
       summary: SUMMARY,
     })
     expect(loaded).toEqual(live)
-    expect(breakEven(loaded, "cny").final).toBe(true)
+    expect(recovery(loaded, "cny").final).toBe(true)
     expect(caseRows(loaded).map((r) => [r.index, r.fast?.path, r.baseline?.path])).toEqual([
       [1, "从头想一遍", "从头想一遍"],
       [2, "凭经验直接办", "从头想一遍"],
@@ -301,7 +355,7 @@ describe("后台评测：汇总表与读回的运行", () => {
     const state = reduceEvents(script.events).eval
     expect(state.status).toBe("failed")
     expect(state.error).toBe("RuntimeError: boom")
-    expect(statusLine(state)).toBe("中途失败 · 快通道组 1/4 · 基线组 0/4")
-    expect(breakEven(state, "cny").final).toBe(true)
+    expect(statusLine(state)).toBe("中途失败 · HabitAgent 1/4 · 原 Agent Loop 0/4")
+    expect(recovery(state, "cny").final).toBe(true)
   })
 })

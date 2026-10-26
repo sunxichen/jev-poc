@@ -1,5 +1,7 @@
 {
+  "format": 2,
   "definitions": {
+    "lanes": "两组。HabitAgent（快通道 + 自进化）：内部键 fast，打开快通道和技能工坊，从空技能库开始边做边学。原有 Agent Loop：内部键 baseline，即 DESIGN 的基线，关闭快通道和技能工坊，每条请求都由原样保留的 Agent Loop（慢通道）处理。两组按同样顺序处理同一份评测集。",
     "hit_rate": "命中率 = 同类请求（普通变体 + 缺参数用例）中路径为 fast_hit 的条数 / 同类请求条数（DESIGN 16）。冷启动的那几条也在分母里。",
     "hit_rate_after_cold_start": "冷启动后命中率 = 同上，但分母去掉每个场景在评测集里的第 1 条（那时技能库里还没有该场景的技能，不可能命中）。",
     "mismatch_rate": "误匹配率 = 误匹配条数 / 快通道执行总数（路径为 fast_hit 的条数）。误匹配 = fast_hit 且检查器判 fail，或 fast_hit 的用例本不该被快通道执行（陷阱、前置不满足）。",
@@ -10,11 +12,13 @@
     "clarifications": "反问次数 = 拿到回答的反问总数（快通道 + 慢通道）。",
     "superfluous_clarifications": "多余反问 = 对不缺参数的用例（用例类型不是缺参数）发起的反问数。另列 06 的启发式（回答内容已出现在请求原文里）供参考。",
     "missing_param_paths": "缺参数用例的路径分布：按\"路径（回退原因）\"计数，并列出其中发生过反问的条数，用来区分\"快通道反问后命中\"和\"D1 判为都不匹配后由慢通道处理\"。",
-    "per_request_cost": "单次成本 = 一条请求自身的消耗：大模型 token（输入含缓存命中部分、输出）、Jev 输入 token、端到端耗时；不含技能工坊。",
-    "total_cost": "总账 = 一组运行的全部消耗：各条单次成本之和 + 技能工坊（D5/D6 的 Jev 调用、forge 模型、重放与回归验证的耗时）。估算费用（元）按单价表：单次成本里的大模型 token 按慢通道模型计价，技能工坊按 forge 模型计价，Jev 按输入 token 计价（与演示界面同一个计价函数）。Jev 的调用次数、输入 token 和耗时各给三个数：`request_*` 只算请求内（快通道和慢通道的决策调用），`forge_*` 只算技能工坊的 D5/D6，不带前缀的是两者合计（与大模型 token、耗时的口径一致）。",
-    "break_even": "回本点 = 快通道组累计总账首次低于基线组累计总账时的用例序号（同一遍内按序号配对）。分别按估算费用（元）、大模型 token（输入 + 输出，含技能工坊）、耗时（含学习耗时）计算，并标出之后是否一直低于基线。",
-    "hit_latency_ratio": "命中耗时比 = 快通道组 fast_hit 用例端到端耗时的中位数 / 基线组同一批用例耗时的中位数。",
-    "hit_token_ratio": "命中 token 比 = 快通道组 fast_hit 用例大模型 token（输入 + 输出）的中位数 / 基线组同一批用例的中位数；另列含 Jev 输入 token 的口径。"
+    "per_request_cost": "单次成本 = 一条请求自身的消耗：大模型 token（输入含缓存命中部分、输出）、Jev 输入 token、端到端耗时；不含技能工坊。耗时不含反问时等待用户回答的时间（模拟用户即时作答，等待记为 wait_ms，22 之前的运行目录没有这一项，读回为 0）。",
+    "request_account": "请求账 = 各条单次成本之和：大模型 token、Jev（请求内的决策调用）、端到端耗时、估算费用。两组都有，直接对比。估算费用（元）按单价表：大模型 token 按慢通道模型计价，Jev 按输入 token 计价（与演示界面同一个计价函数）。",
+    "learning_account": "学习账 = 技能工坊的全部投入：D5/D6 的 Jev 调用、forge 模型、重放与回归验证的耗时与费用（按 forge 模型计价）。只有 HabitAgent 有。学习是 Harness 的一次性投入，单独记账，不计入任何一组的请求账；学到的技能只有快通道会用（原有 Agent Loop 不读技能库），所以学习不能省略，用学习投入回收点衡量它多久收回。PoC 里学习同步执行（ADR-0005），真实部署可在回复用户后后台进行，不在用户等待路径上。",
+    "total_cost": "合计 = 请求账 + 学习账（DESIGN 16 的总账）。report.json 的 `summary.total` 里 `request_*` 是请求账、`forge_*` 是学习账、不带前缀的是合计（大模型 token、Jev 调用次数、Jev 输入 token、Jev 耗时、耗时、费用都按这个规则）；逐条明细的 `cumulative` 是合计的累计，`cumulative_request` / `cumulative_learning` 分别是两本账的累计。",
+    "break_even": "学习投入回收点（字段名沿用 break_even）= 请求账上的累计节省（原有 Agent Loop 请求账 − HabitAgent 请求账）首次超过 HabitAgent 累计学习投入时的用例序号（同一遍内按序号配对）。它与\"HabitAgent 合计首次低于原有 Agent Loop 合计\"是同一个条件，结果相同。分别按估算费用（元）、大模型 token、耗时计算，并标出之后是否一直保持收回。未收回时给出推算：按目前命中用例平均每条的节省（原有 Agent Loop 同一条的单次成本 − HabitAgent 的单次成本），还要大约多少条命中才能收回；这只是推算，没有计入以后的回退和学习。",
+    "hit_latency_ratio": "命中耗时比 = HabitAgent fast_hit 用例端到端耗时的中位数 / 原有 Agent Loop 同一批用例耗时的中位数。",
+    "hit_token_ratio": "命中 token 比 = HabitAgent fast_hit 用例大模型 token（输入 + 输出）的中位数 / 原有 Agent Loop 同一批用例的中位数；另列含 Jev 输入 token 的口径。"
   },
   "eval_set": {
     "type": "header",
@@ -255,6 +259,16 @@
             "cny": 0.28819513119999995,
             "llm_tokens": 25397.0,
             "ms": 132995.0
+          },
+          "cumulative_request": {
+            "cny": 0.00637888,
+            "llm_tokens": 11284.0,
+            "ms": 4378.0
+          },
+          "cumulative_learning": {
+            "cny": 0.2818162512,
+            "llm_tokens": 14113.0,
+            "ms": 128617.0
           }
         },
         {
@@ -306,6 +320,16 @@
             "cny": 0.5600237270399999,
             "llm_tokens": 48365.0,
             "ms": 263816.0
+          },
+          "cumulative_request": {
+            "cny": 0.01189596864,
+            "llm_tokens": 19866.0,
+            "ms": 9068.0
+          },
+          "cumulative_learning": {
+            "cny": 0.5481277583999999,
+            "llm_tokens": 28499.0,
+            "ms": 254748.0
           }
         },
         {
@@ -357,6 +381,16 @@
             "cny": 0.7893954912,
             "llm_tokens": 68222.0,
             "ms": 372111.0
+          },
+          "cumulative_request": {
+            "cny": 0.017487352320000003,
+            "llm_tokens": 28108.0,
+            "ms": 13800.0
+          },
+          "cumulative_learning": {
+            "cny": 0.77190813888,
+            "llm_tokens": 40114.0,
+            "ms": 358311.0
           }
         },
         {
@@ -397,6 +431,16 @@
             "cny": 0.7903263187199999,
             "llm_tokens": 68222.0,
             "ms": 373271.0
+          },
+          "cumulative_request": {
+            "cny": 0.018418179840000003,
+            "llm_tokens": 28108.0,
+            "ms": 14960.0
+          },
+          "cumulative_learning": {
+            "cny": 0.77190813888,
+            "llm_tokens": 40114.0,
+            "ms": 358311.0
           }
         },
         {
@@ -437,6 +481,16 @@
             "cny": 0.7926314822399999,
             "llm_tokens": 68708.0,
             "ms": 376574.0
+          },
+          "cumulative_request": {
+            "cny": 0.020723343360000004,
+            "llm_tokens": 28594.0,
+            "ms": 18263.0
+          },
+          "cumulative_learning": {
+            "cny": 0.77190813888,
+            "llm_tokens": 40114.0,
+            "ms": 358311.0
           }
         },
         {
@@ -488,6 +542,16 @@
             "cny": 1.0866386704,
             "llm_tokens": 93829.0,
             "ms": 513461.0
+          },
+          "cumulative_request": {
+            "cny": 0.028234731520000004,
+            "llm_tokens": 37690.0,
+            "ms": 24610.0
+          },
+          "cumulative_learning": {
+            "cny": 1.05840393888,
+            "llm_tokens": 56139.0,
+            "ms": 488851.0
           }
         },
         {
@@ -528,6 +592,16 @@
             "cny": 1.0878068617599999,
             "llm_tokens": 93829.0,
             "ms": 514758.0
+          },
+          "cumulative_request": {
+            "cny": 0.029402922880000005,
+            "llm_tokens": 37690.0,
+            "ms": 25907.0
+          },
+          "cumulative_learning": {
+            "cny": 1.05840393888,
+            "llm_tokens": 56139.0,
+            "ms": 488851.0
           }
         },
         {
@@ -568,6 +642,16 @@
             "cny": 1.09103631392,
             "llm_tokens": 94560.0,
             "ms": 519453.0
+          },
+          "cumulative_request": {
+            "cny": 0.03263237504000001,
+            "llm_tokens": 38421.0,
+            "ms": 30602.0
+          },
+          "cumulative_learning": {
+            "cny": 1.05840393888,
+            "llm_tokens": 56139.0,
+            "ms": 488851.0
           }
         },
         {
@@ -608,6 +692,16 @@
             "cny": 1.09562691168,
             "llm_tokens": 98780.0,
             "ms": 524019.0
+          },
+          "cumulative_request": {
+            "cny": 0.03722297280000001,
+            "llm_tokens": 42641.0,
+            "ms": 35168.0
+          },
+          "cumulative_learning": {
+            "cny": 1.05840393888,
+            "llm_tokens": 56139.0,
+            "ms": 488851.0
           }
         },
         {
@@ -648,6 +742,16 @@
             "cny": 1.10332460448,
             "llm_tokens": 112855.0,
             "ms": 529444.0
+          },
+          "cumulative_request": {
+            "cny": 0.044920665600000007,
+            "llm_tokens": 56716.0,
+            "ms": 40593.0
+          },
+          "cumulative_learning": {
+            "cny": 1.05840393888,
+            "llm_tokens": 56139.0,
+            "ms": 488851.0
           }
         },
         {
@@ -688,6 +792,16 @@
             "cny": 1.10426728608,
             "llm_tokens": 112855.0,
             "ms": 530480.0
+          },
+          "cumulative_request": {
+            "cny": 0.04586334720000001,
+            "llm_tokens": 56716.0,
+            "ms": 41629.0
+          },
+          "cumulative_learning": {
+            "cny": 1.05840393888,
+            "llm_tokens": 56139.0,
+            "ms": 488851.0
           }
         },
         {
@@ -728,6 +842,16 @@
             "cny": 1.10648816736,
             "llm_tokens": 113344.0,
             "ms": 533910.0
+          },
+          "cumulative_request": {
+            "cny": 0.048084228480000005,
+            "llm_tokens": 57205.0,
+            "ms": 45059.0
+          },
+          "cumulative_learning": {
+            "cny": 1.05840393888,
+            "llm_tokens": 56139.0,
+            "ms": 488851.0
           }
         },
         {
@@ -768,6 +892,16 @@
             "cny": 1.10804665888,
             "llm_tokens": 113619.0,
             "ms": 535758.0
+          },
+          "cumulative_request": {
+            "cny": 0.04964272,
+            "llm_tokens": 57480.0,
+            "ms": 46907.0
+          },
+          "cumulative_learning": {
+            "cny": 1.05840393888,
+            "llm_tokens": 56139.0,
+            "ms": 488851.0
           }
         },
         {
@@ -808,6 +942,16 @@
             "cny": 1.10898002656,
             "llm_tokens": 113619.0,
             "ms": 536802.0
+          },
+          "cumulative_request": {
+            "cny": 0.05057608768,
+            "llm_tokens": 57480.0,
+            "ms": 47951.0
+          },
+          "cumulative_learning": {
+            "cny": 1.05840393888,
+            "llm_tokens": 56139.0,
+            "ms": 488851.0
           }
         },
         {
@@ -848,6 +992,16 @@
             "cny": 1.1219317987200002,
             "llm_tokens": 125983.0,
             "ms": 543312.0
+          },
+          "cumulative_request": {
+            "cny": 0.06352785983999999,
+            "llm_tokens": 69844.0,
+            "ms": 54461.0
+          },
+          "cumulative_learning": {
+            "cny": 1.05840393888,
+            "llm_tokens": 56139.0,
+            "ms": 488851.0
           }
         },
         {
@@ -899,6 +1053,16 @@
             "cny": 1.12758655648,
             "llm_tokens": 131973.0,
             "ms": 547646.0
+          },
+          "cumulative_request": {
+            "cny": 0.06846516352,
+            "llm_tokens": 75834.0,
+            "ms": 58300.0
+          },
+          "cumulative_learning": {
+            "cny": 1.0591213929599999,
+            "llm_tokens": 56139.0,
+            "ms": 489346.0
           }
         },
         {
@@ -939,6 +1103,16 @@
             "cny": 1.136307576,
             "llm_tokens": 146731.0,
             "ms": 554417.0
+          },
+          "cumulative_request": {
+            "cny": 0.07718618304,
+            "llm_tokens": 90592.0,
+            "ms": 65071.0
+          },
+          "cumulative_learning": {
+            "cny": 1.0591213929599999,
+            "llm_tokens": 56139.0,
+            "ms": 489346.0
           }
         },
         {
@@ -979,6 +1153,16 @@
             "cny": 1.1389246908800001,
             "llm_tokens": 147380.0,
             "ms": 558279.0
+          },
+          "cumulative_request": {
+            "cny": 0.07980329791999999,
+            "llm_tokens": 91241.0,
+            "ms": 68933.0
+          },
+          "cumulative_learning": {
+            "cny": 1.0591213929599999,
+            "llm_tokens": 56139.0,
+            "ms": 489346.0
           }
         },
         {
@@ -1019,6 +1203,16 @@
             "cny": 1.1405049635200002,
             "llm_tokens": 147657.0,
             "ms": 559866.0
+          },
+          "cumulative_request": {
+            "cny": 0.08138357056,
+            "llm_tokens": 91518.0,
+            "ms": 70520.0
+          },
+          "cumulative_learning": {
+            "cny": 1.0591213929599999,
+            "llm_tokens": 56139.0,
+            "ms": 489346.0
           }
         },
         {
@@ -1059,6 +1253,16 @@
             "cny": 1.1414369200000003,
             "llm_tokens": 147657.0,
             "ms": 560797.0
+          },
+          "cumulative_request": {
+            "cny": 0.08231552703999999,
+            "llm_tokens": 91518.0,
+            "ms": 71451.0
+          },
+          "cumulative_learning": {
+            "cny": 1.0591213929599999,
+            "llm_tokens": 56139.0,
+            "ms": 489346.0
           }
         },
         {
@@ -1099,6 +1303,16 @@
             "cny": 1.1423660540800002,
             "llm_tokens": 147657.0,
             "ms": 561682.0
+          },
+          "cumulative_request": {
+            "cny": 0.08324466112,
+            "llm_tokens": 91518.0,
+            "ms": 72336.0
+          },
+          "cumulative_learning": {
+            "cny": 1.0591213929599999,
+            "llm_tokens": 56139.0,
+            "ms": 489346.0
           }
         },
         {
@@ -1139,6 +1353,16 @@
             "cny": 1.1508254819200003,
             "llm_tokens": 157345.0,
             "ms": 566749.0
+          },
+          "cumulative_request": {
+            "cny": 0.09170408895999999,
+            "llm_tokens": 101206.0,
+            "ms": 77403.0
+          },
+          "cumulative_learning": {
+            "cny": 1.0591213929599999,
+            "llm_tokens": 56139.0,
+            "ms": 489346.0
           }
         },
         {
@@ -1179,6 +1403,16 @@
             "cny": 1.1523677641600003,
             "llm_tokens": 157615.0,
             "ms": 568698.0
+          },
+          "cumulative_request": {
+            "cny": 0.09324637119999998,
+            "llm_tokens": 101476.0,
+            "ms": 79352.0
+          },
+          "cumulative_learning": {
+            "cny": 1.0591213929599999,
+            "llm_tokens": 56139.0,
+            "ms": 489346.0
           }
         },
         {
@@ -1219,6 +1453,16 @@
             "cny": 1.1533033897600002,
             "llm_tokens": 157615.0,
             "ms": 569691.0
+          },
+          "cumulative_request": {
+            "cny": 0.09418199679999999,
+            "llm_tokens": 101476.0,
+            "ms": 80345.0
+          },
+          "cumulative_learning": {
+            "cny": 1.0591213929599999,
+            "llm_tokens": 56139.0,
+            "ms": 489346.0
           }
         },
         {
@@ -1259,6 +1503,16 @@
             "cny": 1.1696185110400001,
             "llm_tokens": 182280.0,
             "ms": 578499.0
+          },
+          "cumulative_request": {
+            "cny": 0.11049711807999998,
+            "llm_tokens": 126141.0,
+            "ms": 89153.0
+          },
+          "cumulative_learning": {
+            "cny": 1.0591213929599999,
+            "llm_tokens": 56139.0,
+            "ms": 489346.0
           }
         },
         {
@@ -1299,6 +1553,16 @@
             "cny": 1.1720335241600002,
             "llm_tokens": 182840.0,
             "ms": 581345.0
+          },
+          "cumulative_request": {
+            "cny": 0.11291213119999999,
+            "llm_tokens": 126701.0,
+            "ms": 91999.0
+          },
+          "cumulative_learning": {
+            "cny": 1.0591213929599999,
+            "llm_tokens": 56139.0,
+            "ms": 489346.0
           }
         },
         {
@@ -1339,6 +1603,16 @@
             "cny": 1.1729629404800002,
             "llm_tokens": 182840.0,
             "ms": 582321.0
+          },
+          "cumulative_request": {
+            "cny": 0.11384154751999999,
+            "llm_tokens": 126701.0,
+            "ms": 92975.0
+          },
+          "cumulative_learning": {
+            "cny": 1.0591213929599999,
+            "llm_tokens": 56139.0,
+            "ms": 489346.0
           }
         },
         {
@@ -1379,6 +1653,16 @@
             "cny": 1.1757423862400003,
             "llm_tokens": 183515.0,
             "ms": 586193.0
+          },
+          "cumulative_request": {
+            "cny": 0.11662099327999999,
+            "llm_tokens": 127376.0,
+            "ms": 96847.0
+          },
+          "cumulative_learning": {
+            "cny": 1.0591213929599999,
+            "llm_tokens": 56139.0,
+            "ms": 489346.0
           }
         },
         {
@@ -1419,6 +1703,16 @@
             "cny": 1.1772582889600003,
             "llm_tokens": 183783.0,
             "ms": 587697.0
+          },
+          "cumulative_request": {
+            "cny": 0.11813689599999999,
+            "llm_tokens": 127644.0,
+            "ms": 98351.0
+          },
+          "cumulative_learning": {
+            "cny": 1.0591213929599999,
+            "llm_tokens": 56139.0,
+            "ms": 489346.0
           }
         },
         {
@@ -1472,6 +1766,16 @@
             "cny": 1.5323178435200002,
             "llm_tokens": 216496.0,
             "ms": 749628.0
+          },
+          "cumulative_request": {
+            "cny": 0.12651765056,
+            "llm_tokens": 141593.0,
+            "ms": 104918.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -1512,6 +1816,16 @@
             "cny": 1.5332523401600002,
             "llm_tokens": 216496.0,
             "ms": 750695.0
+          },
+          "cumulative_request": {
+            "cny": 0.1274521472,
+            "llm_tokens": 141593.0,
+            "ms": 105985.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -1552,6 +1866,16 @@
             "cny": 1.5361924233600002,
             "llm_tokens": 217158.0,
             "ms": 754903.0
+          },
+          "cumulative_request": {
+            "cny": 0.1303922304,
+            "llm_tokens": 142255.0,
+            "ms": 110193.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -1592,6 +1916,16 @@
             "cny": 1.5377488176000003,
             "llm_tokens": 217428.0,
             "ms": 756474.0
+          },
+          "cumulative_request": {
+            "cny": 0.13194862464,
+            "llm_tokens": 142525.0,
+            "ms": 111764.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -1632,6 +1966,16 @@
             "cny": 1.5386819030400003,
             "llm_tokens": 217428.0,
             "ms": 757556.0
+          },
+          "cumulative_request": {
+            "cny": 0.13288171008000002,
+            "llm_tokens": 142525.0,
+            "ms": 112846.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -1672,6 +2016,16 @@
             "cny": 1.5421756067200003,
             "llm_tokens": 218381.0,
             "ms": 762254.0
+          },
+          "cumulative_request": {
+            "cny": 0.13637541376,
+            "llm_tokens": 143478.0,
+            "ms": 117544.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -1712,6 +2066,16 @@
             "cny": 1.5437329206400003,
             "llm_tokens": 218654.0,
             "ms": 763949.0
+          },
+          "cumulative_request": {
+            "cny": 0.13793272768,
+            "llm_tokens": 143751.0,
+            "ms": 119239.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -1752,6 +2116,16 @@
             "cny": 1.5510834000000004,
             "llm_tokens": 229967.0,
             "ms": 769350.0
+          },
+          "cumulative_request": {
+            "cny": 0.14528320704,
+            "llm_tokens": 155064.0,
+            "ms": 124640.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -1792,6 +2166,16 @@
             "cny": 1.5550850064000004,
             "llm_tokens": 231008.0,
             "ms": 775393.0
+          },
+          "cumulative_request": {
+            "cny": 0.14928481344,
+            "llm_tokens": 156105.0,
+            "ms": 130683.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -1832,6 +2216,16 @@
             "cny": 1.5566405539200003,
             "llm_tokens": 231278.0,
             "ms": 776954.0
+          },
+          "cumulative_request": {
+            "cny": 0.15084036096,
+            "llm_tokens": 156375.0,
+            "ms": 132244.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -1872,6 +2266,16 @@
             "cny": 1.5575756150400004,
             "llm_tokens": 231278.0,
             "ms": 777919.0
+          },
+          "cumulative_request": {
+            "cny": 0.15177542208,
+            "llm_tokens": 156375.0,
+            "ms": 133209.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -1912,6 +2316,16 @@
             "cny": 1.5683276720000003,
             "llm_tokens": 249125.0,
             "ms": 785690.0
+          },
+          "cumulative_request": {
+            "cny": 0.16252747904,
+            "llm_tokens": 174222.0,
+            "ms": 140980.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -1952,6 +2366,16 @@
             "cny": 1.5806382620800004,
             "llm_tokens": 266150.0,
             "ms": 793461.0
+          },
+          "cumulative_request": {
+            "cny": 0.17483806912,
+            "llm_tokens": 191247.0,
+            "ms": 148751.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -1992,6 +2416,16 @@
             "cny": 1.5901871363200004,
             "llm_tokens": 278589.0,
             "ms": 800113.0
+          },
+          "cumulative_request": {
+            "cny": 0.18438694336,
+            "llm_tokens": 203686.0,
+            "ms": 155403.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -2032,6 +2466,16 @@
             "cny": 1.5975673788800004,
             "llm_tokens": 290133.0,
             "ms": 805844.0
+          },
+          "cumulative_request": {
+            "cny": 0.19176718592,
+            "llm_tokens": 215230.0,
+            "ms": 161134.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -2072,6 +2516,16 @@
             "cny": 1.5995870582400005,
             "llm_tokens": 290477.0,
             "ms": 808257.0
+          },
+          "cumulative_request": {
+            "cny": 0.19378686528,
+            "llm_tokens": 215574.0,
+            "ms": 163547.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -2112,6 +2566,16 @@
             "cny": 1.6011434524800006,
             "llm_tokens": 290747.0,
             "ms": 809796.0
+          },
+          "cumulative_request": {
+            "cny": 0.19534325952,
+            "llm_tokens": 215844.0,
+            "ms": 165086.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -2152,6 +2616,16 @@
             "cny": 1.6020790780800005,
             "llm_tokens": 290747.0,
             "ms": 810646.0
+          },
+          "cumulative_request": {
+            "cny": 0.19627888512,
+            "llm_tokens": 215844.0,
+            "ms": 165936.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -2192,6 +2666,16 @@
             "cny": 1.6182622768000006,
             "llm_tokens": 310417.0,
             "ms": 818287.0
+          },
+          "cumulative_request": {
+            "cny": 0.21246208383999998,
+            "llm_tokens": 235514.0,
+            "ms": 173577.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -2232,6 +2716,16 @@
             "cny": 1.6206993449600007,
             "llm_tokens": 313971.0,
             "ms": 820451.0
+          },
+          "cumulative_request": {
+            "cny": 0.21489915199999998,
+            "llm_tokens": 239068.0,
+            "ms": 175741.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         },
         {
@@ -2272,6 +2766,16 @@
             "cny": 1.6216307369600007,
             "llm_tokens": 313971.0,
             "ms": 821282.0
+          },
+          "cumulative_request": {
+            "cny": 0.21583054399999999,
+            "llm_tokens": 239068.0,
+            "ms": 176572.0
+          },
+          "cumulative_learning": {
+            "cny": 1.40580019296,
+            "llm_tokens": 74903.0,
+            "ms": 644710.0
           }
         }
       ]
@@ -2392,6 +2896,16 @@
             "cny": 0.00803136,
             "llm_tokens": 15472.0,
             "ms": 5602.0
+          },
+          "cumulative_request": {
+            "cny": 0.00803136,
+            "llm_tokens": 15472.0,
+            "ms": 5602.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -2432,6 +2946,16 @@
             "cny": 0.014174079999999999,
             "llm_tokens": 24182.0,
             "ms": 8861.0
+          },
+          "cumulative_request": {
+            "cny": 0.014174079999999999,
+            "llm_tokens": 24182.0,
+            "ms": 8861.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -2472,6 +2996,16 @@
             "cny": 0.018716879999999998,
             "llm_tokens": 30277.0,
             "ms": 12134.0
+          },
+          "cumulative_request": {
+            "cny": 0.018716879999999998,
+            "llm_tokens": 30277.0,
+            "ms": 12134.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -2512,6 +3046,16 @@
             "cny": 0.025207999999999998,
             "llm_tokens": 41757.0,
             "ms": 16481.0
+          },
+          "cumulative_request": {
+            "cny": 0.025207999999999998,
+            "llm_tokens": 41757.0,
+            "ms": 16481.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -2552,6 +3096,16 @@
             "cny": 0.030950719999999998,
             "llm_tokens": 50384.0,
             "ms": 20552.0
+          },
+          "cumulative_request": {
+            "cny": 0.030950719999999998,
+            "llm_tokens": 50384.0,
+            "ms": 20552.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -2592,6 +3146,16 @@
             "cny": 0.036849679999999996,
             "llm_tokens": 59205.0,
             "ms": 25646.0
+          },
+          "cumulative_request": {
+            "cny": 0.036849679999999996,
+            "llm_tokens": 59205.0,
+            "ms": 25646.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -2632,6 +3196,16 @@
             "cny": 0.04760104,
             "llm_tokens": 74930.0,
             "ms": 32097.0
+          },
+          "cumulative_request": {
+            "cny": 0.04760104,
+            "llm_tokens": 74930.0,
+            "ms": 32097.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -2672,6 +3246,16 @@
             "cny": 0.05396888,
             "llm_tokens": 83743.0,
             "ms": 36103.0
+          },
+          "cumulative_request": {
+            "cny": 0.05396888,
+            "llm_tokens": 83743.0,
+            "ms": 36103.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -2712,6 +3296,16 @@
             "cny": 0.059986239999999996,
             "llm_tokens": 91909.0,
             "ms": 41242.0
+          },
+          "cumulative_request": {
+            "cny": 0.059986239999999996,
+            "llm_tokens": 91909.0,
+            "ms": 41242.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -2752,6 +3346,16 @@
             "cny": 0.06757888,
             "llm_tokens": 106367.0,
             "ms": 47758.0
+          },
+          "cumulative_request": {
+            "cny": 0.06757888,
+            "llm_tokens": 106367.0,
+            "ms": 47758.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -2792,6 +3396,16 @@
             "cny": 0.074594,
             "llm_tokens": 117965.0,
             "ms": 53183.0
+          },
+          "cumulative_request": {
+            "cny": 0.074594,
+            "llm_tokens": 117965.0,
+            "ms": 53183.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -2832,6 +3446,16 @@
             "cny": 0.07908536,
             "llm_tokens": 126031.0,
             "ms": 57518.0
+          },
+          "cumulative_request": {
+            "cny": 0.07908536,
+            "llm_tokens": 126031.0,
+            "ms": 57518.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -2872,6 +3496,16 @@
             "cny": 0.08424496,
             "llm_tokens": 134304.0,
             "ms": 62562.0
+          },
+          "cumulative_request": {
+            "cny": 0.08424496,
+            "llm_tokens": 134304.0,
+            "ms": 62562.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -2912,6 +3546,16 @@
             "cny": 0.09322543999999999,
             "llm_tokens": 150013.0,
             "ms": 69250.0
+          },
+          "cumulative_request": {
+            "cny": 0.09322543999999999,
+            "llm_tokens": 150013.0,
+            "ms": 69250.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -2952,6 +3596,16 @@
             "cny": 0.10687231999999999,
             "llm_tokens": 162741.0,
             "ms": 75740.0
+          },
+          "cumulative_request": {
+            "cny": 0.10687231999999999,
+            "llm_tokens": 162741.0,
+            "ms": 75740.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -2992,6 +3646,16 @@
             "cny": 0.11144111999999999,
             "llm_tokens": 168873.0,
             "ms": 79386.0
+          },
+          "cumulative_request": {
+            "cny": 0.11144111999999999,
+            "llm_tokens": 168873.0,
+            "ms": 79386.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3032,6 +3696,16 @@
             "cny": 0.11759711999999999,
             "llm_tokens": 180144.0,
             "ms": 85013.0
+          },
+          "cumulative_request": {
+            "cny": 0.11759711999999999,
+            "llm_tokens": 180144.0,
+            "ms": 85013.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3072,6 +3746,16 @@
             "cny": 0.12296271999999998,
             "llm_tokens": 188613.0,
             "ms": 89717.0
+          },
+          "cumulative_request": {
+            "cny": 0.12296271999999998,
+            "llm_tokens": 188613.0,
+            "ms": 89717.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3112,6 +3796,16 @@
             "cny": 0.12887568,
             "llm_tokens": 197465.0,
             "ms": 93784.0
+          },
+          "cumulative_request": {
+            "cny": 0.12887568,
+            "llm_tokens": 197465.0,
+            "ms": 93784.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3152,6 +3846,16 @@
             "cny": 0.13519167999999998,
             "llm_tokens": 208801.0,
             "ms": 98683.0
+          },
+          "cumulative_request": {
+            "cny": 0.13519167999999998,
+            "llm_tokens": 208801.0,
+            "ms": 98683.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3192,6 +3896,16 @@
             "cny": 0.14163191999999997,
             "llm_tokens": 220426.0,
             "ms": 104003.0
+          },
+          "cumulative_request": {
+            "cny": 0.14163191999999997,
+            "llm_tokens": 220426.0,
+            "ms": 104003.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3232,6 +3946,16 @@
             "cny": 0.14959535999999996,
             "llm_tokens": 230376.0,
             "ms": 108393.0
+          },
+          "cumulative_request": {
+            "cny": 0.14959535999999996,
+            "llm_tokens": 230376.0,
+            "ms": 108393.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3272,6 +3996,16 @@
             "cny": 0.15480895999999997,
             "llm_tokens": 238637.0,
             "ms": 112791.0
+          },
+          "cumulative_request": {
+            "cny": 0.15480895999999997,
+            "llm_tokens": 238637.0,
+            "ms": 112791.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3314,6 +4048,16 @@
             "cny": 0.16585207999999996,
             "llm_tokens": 254275.0,
             "ms": 119817.0
+          },
+          "cumulative_request": {
+            "cny": 0.16585207999999996,
+            "llm_tokens": 254275.0,
+            "ms": 119817.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3354,6 +4098,16 @@
             "cny": 0.17786527999999996,
             "llm_tokens": 271503.0,
             "ms": 127080.0
+          },
+          "cumulative_request": {
+            "cny": 0.17786527999999996,
+            "llm_tokens": 271503.0,
+            "ms": 127080.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3394,6 +4148,16 @@
             "cny": 0.18490527999999995,
             "llm_tokens": 282778.0,
             "ms": 131791.0
+          },
+          "cumulative_request": {
+            "cny": 0.18490527999999995,
+            "llm_tokens": 282778.0,
+            "ms": 131791.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3434,6 +4198,16 @@
             "cny": 0.19121127999999996,
             "llm_tokens": 294175.0,
             "ms": 136811.0
+          },
+          "cumulative_request": {
+            "cny": 0.19121127999999996,
+            "llm_tokens": 294175.0,
+            "ms": 136811.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3474,6 +4248,16 @@
             "cny": 0.19697999999999996,
             "llm_tokens": 302782.0,
             "ms": 140621.0
+          },
+          "cumulative_request": {
+            "cny": 0.19697999999999996,
+            "llm_tokens": 302782.0,
+            "ms": 140621.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3514,6 +4298,16 @@
             "cny": 0.20224359999999997,
             "llm_tokens": 311062.0,
             "ms": 144950.0
+          },
+          "cumulative_request": {
+            "cny": 0.20224359999999997,
+            "llm_tokens": 311062.0,
+            "ms": 144950.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3556,6 +4350,16 @@
             "cny": 0.20931015999999997,
             "llm_tokens": 324293.0,
             "ms": 150812.0
+          },
+          "cumulative_request": {
+            "cny": 0.20931015999999997,
+            "llm_tokens": 324293.0,
+            "ms": 150812.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3596,6 +4400,16 @@
             "cny": 0.21554303999999996,
             "llm_tokens": 335507.0,
             "ms": 155052.0
+          },
+          "cumulative_request": {
+            "cny": 0.21554303999999996,
+            "llm_tokens": 335507.0,
+            "ms": 155052.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3638,6 +4452,16 @@
             "cny": 0.22090551999999997,
             "llm_tokens": 343777.0,
             "ms": 158993.0
+          },
+          "cumulative_request": {
+            "cny": 0.22090551999999997,
+            "llm_tokens": 343777.0,
+            "ms": 158993.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3678,6 +4502,16 @@
             "cny": 0.22698447999999996,
             "llm_tokens": 352649.0,
             "ms": 163110.0
+          },
+          "cumulative_request": {
+            "cny": 0.22698447999999996,
+            "llm_tokens": 352649.0,
+            "ms": 163110.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3718,6 +4552,16 @@
             "cny": 0.23557151999999995,
             "llm_tokens": 369915.0,
             "ms": 169677.0
+          },
+          "cumulative_request": {
+            "cny": 0.23557151999999995,
+            "llm_tokens": 369915.0,
+            "ms": 169677.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3758,6 +4602,16 @@
             "cny": 0.24259671999999996,
             "llm_tokens": 379520.0,
             "ms": 173599.0
+          },
+          "cumulative_request": {
+            "cny": 0.24259671999999996,
+            "llm_tokens": 379520.0,
+            "ms": 173599.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3798,6 +4652,16 @@
             "cny": 0.24776031999999995,
             "llm_tokens": 387777.0,
             "ms": 178104.0
+          },
+          "cumulative_request": {
+            "cny": 0.24776031999999995,
+            "llm_tokens": 387777.0,
+            "ms": 178104.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3838,6 +4702,16 @@
             "cny": 0.25983823999999994,
             "llm_tokens": 412911.0,
             "ms": 185182.0
+          },
+          "cumulative_request": {
+            "cny": 0.25983823999999994,
+            "llm_tokens": 412911.0,
+            "ms": 185182.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3878,6 +4752,16 @@
             "cny": 0.26654031999999994,
             "llm_tokens": 422172.0,
             "ms": 189046.0
+          },
+          "cumulative_request": {
+            "cny": 0.26654031999999994,
+            "llm_tokens": 422172.0,
+            "ms": 189046.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3918,6 +4802,16 @@
             "cny": 0.27242127999999993,
             "llm_tokens": 431005.0,
             "ms": 193149.0
+          },
+          "cumulative_request": {
+            "cny": 0.27242127999999993,
+            "llm_tokens": 431005.0,
+            "ms": 193149.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3958,6 +4852,16 @@
             "cny": 0.28156175999999994,
             "llm_tokens": 443181.0,
             "ms": 198928.0
+          },
+          "cumulative_request": {
+            "cny": 0.28156175999999994,
+            "llm_tokens": 443181.0,
+            "ms": 198928.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -3998,6 +4902,16 @@
             "cny": 0.28867303999999994,
             "llm_tokens": 457265.0,
             "ms": 204561.0
+          },
+          "cumulative_request": {
+            "cny": 0.28867303999999994,
+            "llm_tokens": 457265.0,
+            "ms": 204561.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -4038,6 +4952,16 @@
             "cny": 0.2975973599999999,
             "llm_tokens": 467063.0,
             "ms": 210477.0
+          },
+          "cumulative_request": {
+            "cny": 0.2975973599999999,
+            "llm_tokens": 467063.0,
+            "ms": 210477.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -4078,6 +5002,16 @@
             "cny": 0.30826775999999995,
             "llm_tokens": 483271.0,
             "ms": 214372.0
+          },
+          "cumulative_request": {
+            "cny": 0.30826775999999995,
+            "llm_tokens": 483271.0,
+            "ms": 214372.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -4118,6 +5052,16 @@
             "cny": 0.31534687999999994,
             "llm_tokens": 494841.0,
             "ms": 218886.0
+          },
+          "cumulative_request": {
+            "cny": 0.31534687999999994,
+            "llm_tokens": 494841.0,
+            "ms": 218886.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -4158,6 +5102,16 @@
             "cny": 0.3204484799999999,
             "llm_tokens": 503115.0,
             "ms": 223335.0
+          },
+          "cumulative_request": {
+            "cny": 0.3204484799999999,
+            "llm_tokens": 503115.0,
+            "ms": 223335.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -4198,6 +5152,16 @@
             "cny": 0.32634343999999993,
             "llm_tokens": 511943.0,
             "ms": 228306.0
+          },
+          "cumulative_request": {
+            "cny": 0.32634343999999993,
+            "llm_tokens": 511943.0,
+            "ms": 228306.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -4238,6 +5202,16 @@
             "cny": 0.33296943999999995,
             "llm_tokens": 523323.0,
             "ms": 233020.0
+          },
+          "cumulative_request": {
+            "cny": 0.33296943999999995,
+            "llm_tokens": 523323.0,
+            "ms": 233020.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -4278,6 +5252,16 @@
             "cny": 0.34832919999999995,
             "llm_tokens": 542904.0,
             "ms": 239979.0
+          },
+          "cumulative_request": {
+            "cny": 0.34832919999999995,
+            "llm_tokens": 542904.0,
+            "ms": 239979.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -4318,6 +5302,16 @@
             "cny": 0.35019407999999996,
             "llm_tokens": 546475.0,
             "ms": 241715.0
+          },
+          "cumulative_request": {
+            "cny": 0.35019407999999996,
+            "llm_tokens": 546475.0,
+            "ms": 241715.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         },
         {
@@ -4358,6 +5352,16 @@
             "cny": 0.3554516,
             "llm_tokens": 557050.0,
             "ms": 245709.0
+          },
+          "cumulative_request": {
+            "cny": 0.3554516,
+            "llm_tokens": 557050.0,
+            "ms": 245709.0
+          },
+          "cumulative_learning": {
+            "cny": 0.0,
+            "llm_tokens": 0.0,
+            "ms": 0.0
           }
         }
       ]
@@ -4380,6 +5384,21 @@
               "cny": 0.00803136,
               "llm_tokens": 15472.0,
               "ms": 5602.0
+            },
+            "fast_request": {
+              "cny": 0.00637888,
+              "llm_tokens": 11284.0,
+              "ms": 4378.0
+            },
+            "baseline_request": {
+              "cny": 0.00803136,
+              "llm_tokens": 15472.0,
+              "ms": 5602.0
+            },
+            "fast_learning": {
+              "cny": 0.2818162512,
+              "llm_tokens": 14113.0,
+              "ms": 128617.0
             }
           },
           {
@@ -4393,6 +5412,21 @@
               "cny": 0.014174079999999999,
               "llm_tokens": 24182.0,
               "ms": 8861.0
+            },
+            "fast_request": {
+              "cny": 0.01189596864,
+              "llm_tokens": 19866.0,
+              "ms": 9068.0
+            },
+            "baseline_request": {
+              "cny": 0.014174079999999999,
+              "llm_tokens": 24182.0,
+              "ms": 8861.0
+            },
+            "fast_learning": {
+              "cny": 0.5481277583999999,
+              "llm_tokens": 28499.0,
+              "ms": 254748.0
             }
           },
           {
@@ -4406,6 +5440,21 @@
               "cny": 0.018716879999999998,
               "llm_tokens": 30277.0,
               "ms": 12134.0
+            },
+            "fast_request": {
+              "cny": 0.017487352320000003,
+              "llm_tokens": 28108.0,
+              "ms": 13800.0
+            },
+            "baseline_request": {
+              "cny": 0.018716879999999998,
+              "llm_tokens": 30277.0,
+              "ms": 12134.0
+            },
+            "fast_learning": {
+              "cny": 0.77190813888,
+              "llm_tokens": 40114.0,
+              "ms": 358311.0
             }
           },
           {
@@ -4419,6 +5468,21 @@
               "cny": 0.025207999999999998,
               "llm_tokens": 41757.0,
               "ms": 16481.0
+            },
+            "fast_request": {
+              "cny": 0.018418179840000003,
+              "llm_tokens": 28108.0,
+              "ms": 14960.0
+            },
+            "baseline_request": {
+              "cny": 0.025207999999999998,
+              "llm_tokens": 41757.0,
+              "ms": 16481.0
+            },
+            "fast_learning": {
+              "cny": 0.77190813888,
+              "llm_tokens": 40114.0,
+              "ms": 358311.0
             }
           },
           {
@@ -4432,6 +5496,21 @@
               "cny": 0.030950719999999998,
               "llm_tokens": 50384.0,
               "ms": 20552.0
+            },
+            "fast_request": {
+              "cny": 0.020723343360000004,
+              "llm_tokens": 28594.0,
+              "ms": 18263.0
+            },
+            "baseline_request": {
+              "cny": 0.030950719999999998,
+              "llm_tokens": 50384.0,
+              "ms": 20552.0
+            },
+            "fast_learning": {
+              "cny": 0.77190813888,
+              "llm_tokens": 40114.0,
+              "ms": 358311.0
             }
           },
           {
@@ -4445,6 +5524,21 @@
               "cny": 0.036849679999999996,
               "llm_tokens": 59205.0,
               "ms": 25646.0
+            },
+            "fast_request": {
+              "cny": 0.028234731520000004,
+              "llm_tokens": 37690.0,
+              "ms": 24610.0
+            },
+            "baseline_request": {
+              "cny": 0.036849679999999996,
+              "llm_tokens": 59205.0,
+              "ms": 25646.0
+            },
+            "fast_learning": {
+              "cny": 1.05840393888,
+              "llm_tokens": 56139.0,
+              "ms": 488851.0
             }
           },
           {
@@ -4458,6 +5552,21 @@
               "cny": 0.04760104,
               "llm_tokens": 74930.0,
               "ms": 32097.0
+            },
+            "fast_request": {
+              "cny": 0.029402922880000005,
+              "llm_tokens": 37690.0,
+              "ms": 25907.0
+            },
+            "baseline_request": {
+              "cny": 0.04760104,
+              "llm_tokens": 74930.0,
+              "ms": 32097.0
+            },
+            "fast_learning": {
+              "cny": 1.05840393888,
+              "llm_tokens": 56139.0,
+              "ms": 488851.0
             }
           },
           {
@@ -4471,6 +5580,21 @@
               "cny": 0.05396888,
               "llm_tokens": 83743.0,
               "ms": 36103.0
+            },
+            "fast_request": {
+              "cny": 0.03263237504000001,
+              "llm_tokens": 38421.0,
+              "ms": 30602.0
+            },
+            "baseline_request": {
+              "cny": 0.05396888,
+              "llm_tokens": 83743.0,
+              "ms": 36103.0
+            },
+            "fast_learning": {
+              "cny": 1.05840393888,
+              "llm_tokens": 56139.0,
+              "ms": 488851.0
             }
           },
           {
@@ -4484,6 +5608,21 @@
               "cny": 0.059986239999999996,
               "llm_tokens": 91909.0,
               "ms": 41242.0
+            },
+            "fast_request": {
+              "cny": 0.03722297280000001,
+              "llm_tokens": 42641.0,
+              "ms": 35168.0
+            },
+            "baseline_request": {
+              "cny": 0.059986239999999996,
+              "llm_tokens": 91909.0,
+              "ms": 41242.0
+            },
+            "fast_learning": {
+              "cny": 1.05840393888,
+              "llm_tokens": 56139.0,
+              "ms": 488851.0
             }
           },
           {
@@ -4497,6 +5636,21 @@
               "cny": 0.06757888,
               "llm_tokens": 106367.0,
               "ms": 47758.0
+            },
+            "fast_request": {
+              "cny": 0.044920665600000007,
+              "llm_tokens": 56716.0,
+              "ms": 40593.0
+            },
+            "baseline_request": {
+              "cny": 0.06757888,
+              "llm_tokens": 106367.0,
+              "ms": 47758.0
+            },
+            "fast_learning": {
+              "cny": 1.05840393888,
+              "llm_tokens": 56139.0,
+              "ms": 488851.0
             }
           },
           {
@@ -4510,6 +5664,21 @@
               "cny": 0.074594,
               "llm_tokens": 117965.0,
               "ms": 53183.0
+            },
+            "fast_request": {
+              "cny": 0.04586334720000001,
+              "llm_tokens": 56716.0,
+              "ms": 41629.0
+            },
+            "baseline_request": {
+              "cny": 0.074594,
+              "llm_tokens": 117965.0,
+              "ms": 53183.0
+            },
+            "fast_learning": {
+              "cny": 1.05840393888,
+              "llm_tokens": 56139.0,
+              "ms": 488851.0
             }
           },
           {
@@ -4523,6 +5692,21 @@
               "cny": 0.07908536,
               "llm_tokens": 126031.0,
               "ms": 57518.0
+            },
+            "fast_request": {
+              "cny": 0.048084228480000005,
+              "llm_tokens": 57205.0,
+              "ms": 45059.0
+            },
+            "baseline_request": {
+              "cny": 0.07908536,
+              "llm_tokens": 126031.0,
+              "ms": 57518.0
+            },
+            "fast_learning": {
+              "cny": 1.05840393888,
+              "llm_tokens": 56139.0,
+              "ms": 488851.0
             }
           },
           {
@@ -4536,6 +5720,21 @@
               "cny": 0.08424496,
               "llm_tokens": 134304.0,
               "ms": 62562.0
+            },
+            "fast_request": {
+              "cny": 0.04964272,
+              "llm_tokens": 57480.0,
+              "ms": 46907.0
+            },
+            "baseline_request": {
+              "cny": 0.08424496,
+              "llm_tokens": 134304.0,
+              "ms": 62562.0
+            },
+            "fast_learning": {
+              "cny": 1.05840393888,
+              "llm_tokens": 56139.0,
+              "ms": 488851.0
             }
           },
           {
@@ -4549,6 +5748,21 @@
               "cny": 0.09322543999999999,
               "llm_tokens": 150013.0,
               "ms": 69250.0
+            },
+            "fast_request": {
+              "cny": 0.05057608768,
+              "llm_tokens": 57480.0,
+              "ms": 47951.0
+            },
+            "baseline_request": {
+              "cny": 0.09322543999999999,
+              "llm_tokens": 150013.0,
+              "ms": 69250.0
+            },
+            "fast_learning": {
+              "cny": 1.05840393888,
+              "llm_tokens": 56139.0,
+              "ms": 488851.0
             }
           },
           {
@@ -4562,6 +5776,21 @@
               "cny": 0.10687231999999999,
               "llm_tokens": 162741.0,
               "ms": 75740.0
+            },
+            "fast_request": {
+              "cny": 0.06352785983999999,
+              "llm_tokens": 69844.0,
+              "ms": 54461.0
+            },
+            "baseline_request": {
+              "cny": 0.10687231999999999,
+              "llm_tokens": 162741.0,
+              "ms": 75740.0
+            },
+            "fast_learning": {
+              "cny": 1.05840393888,
+              "llm_tokens": 56139.0,
+              "ms": 488851.0
             }
           },
           {
@@ -4575,6 +5804,21 @@
               "cny": 0.11144111999999999,
               "llm_tokens": 168873.0,
               "ms": 79386.0
+            },
+            "fast_request": {
+              "cny": 0.06846516352,
+              "llm_tokens": 75834.0,
+              "ms": 58300.0
+            },
+            "baseline_request": {
+              "cny": 0.11144111999999999,
+              "llm_tokens": 168873.0,
+              "ms": 79386.0
+            },
+            "fast_learning": {
+              "cny": 1.0591213929599999,
+              "llm_tokens": 56139.0,
+              "ms": 489346.0
             }
           },
           {
@@ -4588,6 +5832,21 @@
               "cny": 0.11759711999999999,
               "llm_tokens": 180144.0,
               "ms": 85013.0
+            },
+            "fast_request": {
+              "cny": 0.07718618304,
+              "llm_tokens": 90592.0,
+              "ms": 65071.0
+            },
+            "baseline_request": {
+              "cny": 0.11759711999999999,
+              "llm_tokens": 180144.0,
+              "ms": 85013.0
+            },
+            "fast_learning": {
+              "cny": 1.0591213929599999,
+              "llm_tokens": 56139.0,
+              "ms": 489346.0
             }
           },
           {
@@ -4601,6 +5860,21 @@
               "cny": 0.12296271999999998,
               "llm_tokens": 188613.0,
               "ms": 89717.0
+            },
+            "fast_request": {
+              "cny": 0.07980329791999999,
+              "llm_tokens": 91241.0,
+              "ms": 68933.0
+            },
+            "baseline_request": {
+              "cny": 0.12296271999999998,
+              "llm_tokens": 188613.0,
+              "ms": 89717.0
+            },
+            "fast_learning": {
+              "cny": 1.0591213929599999,
+              "llm_tokens": 56139.0,
+              "ms": 489346.0
             }
           },
           {
@@ -4614,6 +5888,21 @@
               "cny": 0.12887568,
               "llm_tokens": 197465.0,
               "ms": 93784.0
+            },
+            "fast_request": {
+              "cny": 0.08138357056,
+              "llm_tokens": 91518.0,
+              "ms": 70520.0
+            },
+            "baseline_request": {
+              "cny": 0.12887568,
+              "llm_tokens": 197465.0,
+              "ms": 93784.0
+            },
+            "fast_learning": {
+              "cny": 1.0591213929599999,
+              "llm_tokens": 56139.0,
+              "ms": 489346.0
             }
           },
           {
@@ -4627,6 +5916,21 @@
               "cny": 0.13519167999999998,
               "llm_tokens": 208801.0,
               "ms": 98683.0
+            },
+            "fast_request": {
+              "cny": 0.08231552703999999,
+              "llm_tokens": 91518.0,
+              "ms": 71451.0
+            },
+            "baseline_request": {
+              "cny": 0.13519167999999998,
+              "llm_tokens": 208801.0,
+              "ms": 98683.0
+            },
+            "fast_learning": {
+              "cny": 1.0591213929599999,
+              "llm_tokens": 56139.0,
+              "ms": 489346.0
             }
           },
           {
@@ -4640,6 +5944,21 @@
               "cny": 0.14163191999999997,
               "llm_tokens": 220426.0,
               "ms": 104003.0
+            },
+            "fast_request": {
+              "cny": 0.08324466112,
+              "llm_tokens": 91518.0,
+              "ms": 72336.0
+            },
+            "baseline_request": {
+              "cny": 0.14163191999999997,
+              "llm_tokens": 220426.0,
+              "ms": 104003.0
+            },
+            "fast_learning": {
+              "cny": 1.0591213929599999,
+              "llm_tokens": 56139.0,
+              "ms": 489346.0
             }
           },
           {
@@ -4653,6 +5972,21 @@
               "cny": 0.14959535999999996,
               "llm_tokens": 230376.0,
               "ms": 108393.0
+            },
+            "fast_request": {
+              "cny": 0.09170408895999999,
+              "llm_tokens": 101206.0,
+              "ms": 77403.0
+            },
+            "baseline_request": {
+              "cny": 0.14959535999999996,
+              "llm_tokens": 230376.0,
+              "ms": 108393.0
+            },
+            "fast_learning": {
+              "cny": 1.0591213929599999,
+              "llm_tokens": 56139.0,
+              "ms": 489346.0
             }
           },
           {
@@ -4666,6 +6000,21 @@
               "cny": 0.15480895999999997,
               "llm_tokens": 238637.0,
               "ms": 112791.0
+            },
+            "fast_request": {
+              "cny": 0.09324637119999998,
+              "llm_tokens": 101476.0,
+              "ms": 79352.0
+            },
+            "baseline_request": {
+              "cny": 0.15480895999999997,
+              "llm_tokens": 238637.0,
+              "ms": 112791.0
+            },
+            "fast_learning": {
+              "cny": 1.0591213929599999,
+              "llm_tokens": 56139.0,
+              "ms": 489346.0
             }
           },
           {
@@ -4679,6 +6028,21 @@
               "cny": 0.16585207999999996,
               "llm_tokens": 254275.0,
               "ms": 119817.0
+            },
+            "fast_request": {
+              "cny": 0.09418199679999999,
+              "llm_tokens": 101476.0,
+              "ms": 80345.0
+            },
+            "baseline_request": {
+              "cny": 0.16585207999999996,
+              "llm_tokens": 254275.0,
+              "ms": 119817.0
+            },
+            "fast_learning": {
+              "cny": 1.0591213929599999,
+              "llm_tokens": 56139.0,
+              "ms": 489346.0
             }
           },
           {
@@ -4692,6 +6056,21 @@
               "cny": 0.17786527999999996,
               "llm_tokens": 271503.0,
               "ms": 127080.0
+            },
+            "fast_request": {
+              "cny": 0.11049711807999998,
+              "llm_tokens": 126141.0,
+              "ms": 89153.0
+            },
+            "baseline_request": {
+              "cny": 0.17786527999999996,
+              "llm_tokens": 271503.0,
+              "ms": 127080.0
+            },
+            "fast_learning": {
+              "cny": 1.0591213929599999,
+              "llm_tokens": 56139.0,
+              "ms": 489346.0
             }
           },
           {
@@ -4705,6 +6084,21 @@
               "cny": 0.18490527999999995,
               "llm_tokens": 282778.0,
               "ms": 131791.0
+            },
+            "fast_request": {
+              "cny": 0.11291213119999999,
+              "llm_tokens": 126701.0,
+              "ms": 91999.0
+            },
+            "baseline_request": {
+              "cny": 0.18490527999999995,
+              "llm_tokens": 282778.0,
+              "ms": 131791.0
+            },
+            "fast_learning": {
+              "cny": 1.0591213929599999,
+              "llm_tokens": 56139.0,
+              "ms": 489346.0
             }
           },
           {
@@ -4718,6 +6112,21 @@
               "cny": 0.19121127999999996,
               "llm_tokens": 294175.0,
               "ms": 136811.0
+            },
+            "fast_request": {
+              "cny": 0.11384154751999999,
+              "llm_tokens": 126701.0,
+              "ms": 92975.0
+            },
+            "baseline_request": {
+              "cny": 0.19121127999999996,
+              "llm_tokens": 294175.0,
+              "ms": 136811.0
+            },
+            "fast_learning": {
+              "cny": 1.0591213929599999,
+              "llm_tokens": 56139.0,
+              "ms": 489346.0
             }
           },
           {
@@ -4731,6 +6140,21 @@
               "cny": 0.19697999999999996,
               "llm_tokens": 302782.0,
               "ms": 140621.0
+            },
+            "fast_request": {
+              "cny": 0.11662099327999999,
+              "llm_tokens": 127376.0,
+              "ms": 96847.0
+            },
+            "baseline_request": {
+              "cny": 0.19697999999999996,
+              "llm_tokens": 302782.0,
+              "ms": 140621.0
+            },
+            "fast_learning": {
+              "cny": 1.0591213929599999,
+              "llm_tokens": 56139.0,
+              "ms": 489346.0
             }
           },
           {
@@ -4744,6 +6168,21 @@
               "cny": 0.20224359999999997,
               "llm_tokens": 311062.0,
               "ms": 144950.0
+            },
+            "fast_request": {
+              "cny": 0.11813689599999999,
+              "llm_tokens": 127644.0,
+              "ms": 98351.0
+            },
+            "baseline_request": {
+              "cny": 0.20224359999999997,
+              "llm_tokens": 311062.0,
+              "ms": 144950.0
+            },
+            "fast_learning": {
+              "cny": 1.0591213929599999,
+              "llm_tokens": 56139.0,
+              "ms": 489346.0
             }
           },
           {
@@ -4757,6 +6196,21 @@
               "cny": 0.20931015999999997,
               "llm_tokens": 324293.0,
               "ms": 150812.0
+            },
+            "fast_request": {
+              "cny": 0.12651765056,
+              "llm_tokens": 141593.0,
+              "ms": 104918.0
+            },
+            "baseline_request": {
+              "cny": 0.20931015999999997,
+              "llm_tokens": 324293.0,
+              "ms": 150812.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4770,6 +6224,21 @@
               "cny": 0.21554303999999996,
               "llm_tokens": 335507.0,
               "ms": 155052.0
+            },
+            "fast_request": {
+              "cny": 0.1274521472,
+              "llm_tokens": 141593.0,
+              "ms": 105985.0
+            },
+            "baseline_request": {
+              "cny": 0.21554303999999996,
+              "llm_tokens": 335507.0,
+              "ms": 155052.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4783,6 +6252,21 @@
               "cny": 0.22090551999999997,
               "llm_tokens": 343777.0,
               "ms": 158993.0
+            },
+            "fast_request": {
+              "cny": 0.1303922304,
+              "llm_tokens": 142255.0,
+              "ms": 110193.0
+            },
+            "baseline_request": {
+              "cny": 0.22090551999999997,
+              "llm_tokens": 343777.0,
+              "ms": 158993.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4796,6 +6280,21 @@
               "cny": 0.22698447999999996,
               "llm_tokens": 352649.0,
               "ms": 163110.0
+            },
+            "fast_request": {
+              "cny": 0.13194862464,
+              "llm_tokens": 142525.0,
+              "ms": 111764.0
+            },
+            "baseline_request": {
+              "cny": 0.22698447999999996,
+              "llm_tokens": 352649.0,
+              "ms": 163110.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4809,6 +6308,21 @@
               "cny": 0.23557151999999995,
               "llm_tokens": 369915.0,
               "ms": 169677.0
+            },
+            "fast_request": {
+              "cny": 0.13288171008000002,
+              "llm_tokens": 142525.0,
+              "ms": 112846.0
+            },
+            "baseline_request": {
+              "cny": 0.23557151999999995,
+              "llm_tokens": 369915.0,
+              "ms": 169677.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4822,6 +6336,21 @@
               "cny": 0.24259671999999996,
               "llm_tokens": 379520.0,
               "ms": 173599.0
+            },
+            "fast_request": {
+              "cny": 0.13637541376,
+              "llm_tokens": 143478.0,
+              "ms": 117544.0
+            },
+            "baseline_request": {
+              "cny": 0.24259671999999996,
+              "llm_tokens": 379520.0,
+              "ms": 173599.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4835,6 +6364,21 @@
               "cny": 0.24776031999999995,
               "llm_tokens": 387777.0,
               "ms": 178104.0
+            },
+            "fast_request": {
+              "cny": 0.13793272768,
+              "llm_tokens": 143751.0,
+              "ms": 119239.0
+            },
+            "baseline_request": {
+              "cny": 0.24776031999999995,
+              "llm_tokens": 387777.0,
+              "ms": 178104.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4848,6 +6392,21 @@
               "cny": 0.25983823999999994,
               "llm_tokens": 412911.0,
               "ms": 185182.0
+            },
+            "fast_request": {
+              "cny": 0.14528320704,
+              "llm_tokens": 155064.0,
+              "ms": 124640.0
+            },
+            "baseline_request": {
+              "cny": 0.25983823999999994,
+              "llm_tokens": 412911.0,
+              "ms": 185182.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4861,6 +6420,21 @@
               "cny": 0.26654031999999994,
               "llm_tokens": 422172.0,
               "ms": 189046.0
+            },
+            "fast_request": {
+              "cny": 0.14928481344,
+              "llm_tokens": 156105.0,
+              "ms": 130683.0
+            },
+            "baseline_request": {
+              "cny": 0.26654031999999994,
+              "llm_tokens": 422172.0,
+              "ms": 189046.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4874,6 +6448,21 @@
               "cny": 0.27242127999999993,
               "llm_tokens": 431005.0,
               "ms": 193149.0
+            },
+            "fast_request": {
+              "cny": 0.15084036096,
+              "llm_tokens": 156375.0,
+              "ms": 132244.0
+            },
+            "baseline_request": {
+              "cny": 0.27242127999999993,
+              "llm_tokens": 431005.0,
+              "ms": 193149.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4887,6 +6476,21 @@
               "cny": 0.28156175999999994,
               "llm_tokens": 443181.0,
               "ms": 198928.0
+            },
+            "fast_request": {
+              "cny": 0.15177542208,
+              "llm_tokens": 156375.0,
+              "ms": 133209.0
+            },
+            "baseline_request": {
+              "cny": 0.28156175999999994,
+              "llm_tokens": 443181.0,
+              "ms": 198928.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4900,6 +6504,21 @@
               "cny": 0.28867303999999994,
               "llm_tokens": 457265.0,
               "ms": 204561.0
+            },
+            "fast_request": {
+              "cny": 0.16252747904,
+              "llm_tokens": 174222.0,
+              "ms": 140980.0
+            },
+            "baseline_request": {
+              "cny": 0.28867303999999994,
+              "llm_tokens": 457265.0,
+              "ms": 204561.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4913,6 +6532,21 @@
               "cny": 0.2975973599999999,
               "llm_tokens": 467063.0,
               "ms": 210477.0
+            },
+            "fast_request": {
+              "cny": 0.17483806912,
+              "llm_tokens": 191247.0,
+              "ms": 148751.0
+            },
+            "baseline_request": {
+              "cny": 0.2975973599999999,
+              "llm_tokens": 467063.0,
+              "ms": 210477.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4926,6 +6560,21 @@
               "cny": 0.30826775999999995,
               "llm_tokens": 483271.0,
               "ms": 214372.0
+            },
+            "fast_request": {
+              "cny": 0.18438694336,
+              "llm_tokens": 203686.0,
+              "ms": 155403.0
+            },
+            "baseline_request": {
+              "cny": 0.30826775999999995,
+              "llm_tokens": 483271.0,
+              "ms": 214372.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4939,6 +6588,21 @@
               "cny": 0.31534687999999994,
               "llm_tokens": 494841.0,
               "ms": 218886.0
+            },
+            "fast_request": {
+              "cny": 0.19176718592,
+              "llm_tokens": 215230.0,
+              "ms": 161134.0
+            },
+            "baseline_request": {
+              "cny": 0.31534687999999994,
+              "llm_tokens": 494841.0,
+              "ms": 218886.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4952,6 +6616,21 @@
               "cny": 0.3204484799999999,
               "llm_tokens": 503115.0,
               "ms": 223335.0
+            },
+            "fast_request": {
+              "cny": 0.19378686528,
+              "llm_tokens": 215574.0,
+              "ms": 163547.0
+            },
+            "baseline_request": {
+              "cny": 0.3204484799999999,
+              "llm_tokens": 503115.0,
+              "ms": 223335.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4965,6 +6644,21 @@
               "cny": 0.32634343999999993,
               "llm_tokens": 511943.0,
               "ms": 228306.0
+            },
+            "fast_request": {
+              "cny": 0.19534325952,
+              "llm_tokens": 215844.0,
+              "ms": 165086.0
+            },
+            "baseline_request": {
+              "cny": 0.32634343999999993,
+              "llm_tokens": 511943.0,
+              "ms": 228306.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4978,6 +6672,21 @@
               "cny": 0.33296943999999995,
               "llm_tokens": 523323.0,
               "ms": 233020.0
+            },
+            "fast_request": {
+              "cny": 0.19627888512,
+              "llm_tokens": 215844.0,
+              "ms": 165936.0
+            },
+            "baseline_request": {
+              "cny": 0.33296943999999995,
+              "llm_tokens": 523323.0,
+              "ms": 233020.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -4991,6 +6700,21 @@
               "cny": 0.34832919999999995,
               "llm_tokens": 542904.0,
               "ms": 239979.0
+            },
+            "fast_request": {
+              "cny": 0.21246208383999998,
+              "llm_tokens": 235514.0,
+              "ms": 173577.0
+            },
+            "baseline_request": {
+              "cny": 0.34832919999999995,
+              "llm_tokens": 542904.0,
+              "ms": 239979.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -5004,6 +6728,21 @@
               "cny": 0.35019407999999996,
               "llm_tokens": 546475.0,
               "ms": 241715.0
+            },
+            "fast_request": {
+              "cny": 0.21489915199999998,
+              "llm_tokens": 239068.0,
+              "ms": 175741.0
+            },
+            "baseline_request": {
+              "cny": 0.35019407999999996,
+              "llm_tokens": 546475.0,
+              "ms": 241715.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           },
           {
@@ -5017,6 +6756,21 @@
               "cny": 0.3554516,
               "llm_tokens": 557050.0,
               "ms": 245709.0
+            },
+            "fast_request": {
+              "cny": 0.21583054399999999,
+              "llm_tokens": 239068.0,
+              "ms": 176572.0
+            },
+            "baseline_request": {
+              "cny": 0.3554516,
+              "llm_tokens": 557050.0,
+              "ms": 245709.0
+            },
+            "fast_learning": {
+              "cny": 1.40580019296,
+              "llm_tokens": 74903.0,
+              "ms": 644710.0
             }
           }
         ],
@@ -5029,6 +6783,35 @@
           "cny": null,
           "llm_tokens": true,
           "ms": null
+        },
+        "recovery": {
+          "cny": {
+            "index": null,
+            "stays": null,
+            "at": 50,
+            "learning": 1.40580019296,
+            "savings": 0.139621056,
+            "mean_hit_saving": 0.004835728908387097,
+            "hits_to_recover": 262
+          },
+          "llm_tokens": {
+            "index": 11,
+            "stays": true,
+            "at": 50,
+            "learning": 74903.0,
+            "savings": 317982.0,
+            "mean_hit_saving": 10196.09677419355,
+            "hits_to_recover": null
+          },
+          "ms": {
+            "index": null,
+            "stays": null,
+            "at": 50,
+            "learning": 644710.0,
+            "savings": 69137.0,
+            "mean_hit_saving": 2647.6129032258063,
+            "hits_to_recover": 218
+          }
         },
         "hit_cases": [
           4,

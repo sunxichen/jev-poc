@@ -3,7 +3,7 @@
  *
  * 输入是事件流里的 eval_started / eval_progress / eval_finished，或者读回的已完成运行
  * （`GET /api/evals/runs/<id>`，进度记录与实时推送的 eval_progress 完全相同）。两种来源用
- * 同一个归约，曲线和回本点的算法只有一份（见 `eval-view.ts`）。
+ * 同一个归约，曲线和学习投入回收点的算法只有一份（见 `eval-view.ts`）。
  */
 
 import type {
@@ -15,7 +15,13 @@ import type {
 
 export type EvalLane = EvalProgressData["lane"]
 export const EVAL_LANES: EvalLane[] = ["fast", "baseline"]
-export const LANE_LABELS: Record<EvalLane, string> = { fast: "快通道组", baseline: "基线组" }
+/** 表头、图例等窄处用的组名；内部键 fast / baseline 不变。 */
+export const LANE_LABELS: Record<EvalLane, string> = { fast: "HabitAgent", baseline: "原 Agent Loop" }
+/** 页头和悬停解释里用的全称。 */
+export const LANE_FULL_LABELS: Record<EvalLane, string> = {
+  fast: "HabitAgent（快通道 + 自进化）",
+  baseline: "原有 Agent Loop",
+}
 
 /** incomplete：读回的运行没有跑完（命令行中途退出），也不在运行中。 */
 export type EvalStatus = "idle" | "running" | "finished" | "failed" | "incomplete"

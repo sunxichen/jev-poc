@@ -264,12 +264,15 @@ def _print_summary(report: dict[str, Any]) -> None:
             f" · 命中率 {_pct(s['hit_rate'])} · 误匹配率 {_pct(s['mismatch_rate'])}"
             f" · 回退率 {_pct(s['fallback_rate'])} · 陷阱拒绝率 {_pct(s['trap_rejection_rate'])}"
             f" · 反问 {s['clarifications']}（多余 {s['superfluous_clarifications']}）"
-            f" · 总账 {total['llm_tokens']} token / {total['ms']} ms / {format_cny(total['cny'])}"
+            f" · 请求账 {total['request_llm_tokens']} token / {total['request_ms']} ms"
+            f" / {format_cny(total['request_cny'])}"
+            f" · 学习账 {total['forge_llm_tokens']} token / {total['forge_ms']} ms"
+            f" / {format_cny(total['forge_cny'])}"
         )
     for repeat in report["repeats"]:
         comparison = repeat["comparison"]
         if comparison:
-            print(f"第 {repeat['repeat']} 遍回本点：{comparison['break_even']}")
+            print(f"第 {repeat['repeat']} 遍学习投入回收点：{comparison['break_even']}")
 
 
 def _pct(value: float | None) -> str:

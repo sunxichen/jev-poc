@@ -110,9 +110,9 @@ export interface DecisionPoint {
 export const SAMPLE_SOURCE =
   "回合实例取自演示彩排账本 2026-10-24（runtime/demo-archive/20261024-120439），评测实例取自正式评测账本（runtime/evals/default-formal-20261022）"
 
-/** 正式报告 backend/evals/reports/default-20261022.json，第 1 遍（50 条，快通道组 vs 基线组）。 */
+/** 正式报告 backend/evals/reports/default-20261022.json，第 1 遍（50 条，HabitAgent vs 原 Agent Loop）。 */
 export const REPORT = {
-  source: "backend/evals/reports/default-20261022.json（第 1 遍，50 条，快通道组对比基线组）",
+  source: "backend/evals/reports/default-20261022.json（第 1 遍，50 条，HabitAgent 对比原 Agent Loop）",
   cases: 50,
   hitRate: 0.8378,
   hitRateAfterColdStart: 0.9118,
@@ -121,7 +121,7 @@ export const REPORT = {
   baselineSuccessRate: 0.9459,
   trapsRejected: 8,
   traps: 8,
-  /** 命中用例大模型 token 中位数 / 基线组同一批用例的中位数（270 / 9,261）。 */
+  /** 命中用例大模型 token 中位数 / 原 Agent Loop 同一批用例的中位数（270 / 9,261）。 */
   hitTokenRatio: 0.029154518950437316,
   hitLatencyRatio: 0.350865363002922,
   hitTokenRatioWithJev: 0.3704783500701868,
@@ -130,6 +130,7 @@ export const REPORT = {
   hitMedianJevTokens: 3311,
   baselineHitMedianTokens: 9261,
   baselineHitMedianMs: 4449,
+  /** 按大模型 token 算的学习投入回收点（report.json 的 comparison.break_even.llm_tokens）。 */
   breakEvenTokens: 11,
   forgeRuns: { admitted: 3, upgraded: 2, discarded: 1 },
 } as const
@@ -334,7 +335,7 @@ export const ZONES: Zone[] = [
   {
     id: "forge",
     label: "技能工坊 · 慢思考沉淀为快直觉",
-    note: "同步运行：学完再接下一条",
+    note: "PoC 同步执行（学完再接下一条）；真实部署可后台异步，不在用户等待路径上",
     noteAt: "inline",
     x0: 1,
     y0: 75.5,
@@ -793,9 +794,9 @@ export const ROUTES: Route[] = [
     cost: {
       rows: [
         { label: "这次从头想（评测第 1 条）", tokens: 11284, ms: 4378, kind: "slow" },
-        { label: "学习一次（归纳 + 重放验证）", tokens: 14113, ms: 128617, kind: "forge" },
+        { label: "学习一次（归纳 + 重放验证，一次性投入）", tokens: 14113, ms: 128617, kind: "forge" },
       ],
-      note: `学习只花一次。评测里按大模型 token 算，快通道组从第 ${REPORT.breakEvenTokens} 条起累计总账低于基线，之后一直更低。`,
+      note: `学习是一次性投入，单独记在学习账上。评测里按大模型 token 算，HabitAgent 请求账上的节省到第 ${REPORT.breakEvenTokens} 条收回学习投入，之后一直领先。`,
     },
   },
   {
@@ -968,7 +969,7 @@ export const ROUTES: Route[] = [
     cost: {
       rows: [
         { label: "报错回退（评测第 30 条）", tokens: 13949, ms: 6567, kind: "slow" },
-        { label: "修复出 v2（一次性）", tokens: 18764, ms: 155364, kind: "forge" },
+        { label: "修复出 v2（一次性投入）", tokens: 18764, ms: 155364, kind: "forge" },
         { label: "之后命中 v2（第 31 条）", tokens: 0, ms: 1067, kind: "fast" },
       ],
       note: `评测中技能工坊共运行 6 次：入库 ${REPORT.forgeRuns.admitted}、升级 ${REPORT.forgeRuns.upgraded}、丢弃 ${REPORT.forgeRuns.discarded}；误匹配始终为 0。`,

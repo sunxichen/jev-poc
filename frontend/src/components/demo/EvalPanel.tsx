@@ -5,7 +5,6 @@ import { InfoTip, SectionTitle } from "@/components/demo/primitives"
 import type { EvalControls } from "@/hooks/useEval"
 import { evalReportUrl, type EvalRunInfo } from "@/lib/api"
 import {
-  breakEvenExplanation,
   caseColumnExplanation,
   cellExplanation,
   curveExplanation,
@@ -16,6 +15,7 @@ import {
   learnExplanation,
   loadedExplanation,
   metricExplanation,
+  recoveryExplanation,
   runIdExplanation,
   scenarioExplanation,
   statusExplanation,
@@ -24,33 +24,41 @@ import {
   verdictLabel,
   type Explanation,
 } from "@/lib/eval-glossary"
-import { LANE_LABELS, type EvalState } from "@/lib/eval-state"
+import type { EvalForgeData } from "@/lib/events.generated"
+import { LANE_FULL_LABELS, LANE_LABELS, type EvalState } from "@/lib/eval-state"
 import {
   AXIS_LABELS,
-  breakEven,
-  breakEvenText,
+  LEARN_LABELS,
   caseRows,
   curve,
   formatAxis,
+  formatCount,
+  formatDuration,
   formatTick,
+  recovery,
+  recoveryText,
   statusLine,
   summaryRows,
   type Axis,
   type CaseCell,
   type CaseRow,
+  type CurvePoint,
 } from "@/lib/eval-view"
+import { formatCny } from "@/lib/demo-view"
 import { cn } from "@/lib/utils"
 
 // Recharts 把颜色写进 SVG 属性，用不了 CSS 变量；取 kami 色板里的同色值
 const FAST_COLOR = "#1b365d"
 const BASE_COLOR = "#6b6a64"
 const GRID_COLOR = "#e8e6dc"
+const IVORY = "#faf9f5"
 const TICK_COLOR = "#6b6a64"
 
 const DEFAULT_LIMIT = 6
 
 export function EvalPanel({ controls }: { controls: EvalControls }) {
   const { view, loaded } = controls
+  const [withLearning, setWithLearning] = useState(false)
   return (
     <main className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
       <div className="mx-auto flex max-w-[78rem] flex-col gap-5">
@@ -60,10 +68,13 @@ export function EvalPanel({ controls }: { controls: EvalControls }) {
             {view.error ? (
               <div className="rounded-md bg-code px-3 py-2 text-small text-olive">评测中途失败：{view.error}</div>
             ) : null}
-            <BreakEvenRow state={view} />
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-              <CurveChart state={view} axis="llm_tokens" />
-              <CurveChart state={view} axis="ms" />
+            <RecoveryRow state={view} />
+            <div className="flex flex-col gap-2">
+              <CurveSwitch withLearning={withLearning} onChange={setWithLearning} />
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                <CurveChart state={view} axis="llm_tokens" withLearning={withLearning} />
+                <CurveChart state={view} axis="ms" withLearning={withLearning} />
+              </div>
             </div>
             <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
               <SummaryTable state={view} />
@@ -117,10 +128,11 @@ function EvalHeader({ controls }: { controls: EvalControls }) {
         ) : null}
       </div>
       <div className="text-small leading-relaxed text-warm">
-        快通道组 <Tip explain={laneExplanation("fast")} align="start" />（先凭经验判断，会学习）和基线组{" "}
-        <Tip explain={laneExplanation("baseline")} />（每条都从头想一遍）各自从空技能库开始，同时处理同一份评测集
+        {LANE_FULL_LABELS.fast} <Tip explain={laneExplanation("fast")} align="start" />（先凭经验判断，会学习）和
+        {LANE_FULL_LABELS.baseline} <Tip explain={laneExplanation("baseline")} />（每条都从头想一遍）各自从空技能库开始，同时处理同一份评测集
         <Tip explain={evalSetExplanation(view)} />。
-        评测有自己的工作目录和技能库，演示照常可用。累计成本含学习花掉的部分。
+        评测有自己的工作目录和技能库，演示照常可用。成本分两本账：请求账两组都有，直接对比；学习是 Harness
+        的一次性投入，单独记在学习账上，看它在第几条被请求账上的节省收回。
       </div>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-md bg-ivory px-3 py-2.5 text-small text-warm">
         <label className="flex items-center gap-2">
@@ -199,7 +211,7 @@ function EvalHeader({ controls }: { controls: EvalControls }) {
 }
 
 function runLabel(run: EvalRunInfo): string {
-  const lanes = run.lanes.includes("baseline") ? "" : " · 只有快通道组"
+  const lanes = run.lanes.includes("baseline") ? "" : ` · 只有 ${LANE_LABELS.fast}`
   const status = RUN_STATUS[run.status] ?? run.status
   return `${run.featured ? "★ 正式运行 · " : ""}${run.run_id}（${run.total} 条${lanes} · ${status}）`
 }
@@ -211,21 +223,29 @@ const RUN_STATUS: Record<string, string> = {
   incomplete: "没有跑完",
 }
 
-const BREAK_EVEN_AXES: Axis[] = ["cny", "llm_tokens", "ms"]
+const RECOVERY_AXES: Axis[] = ["cny", "llm_tokens", "ms"]
 
-function BreakEvenRow({ state }: { state: EvalState }) {
+function RecoveryRow({ state }: { state: EvalState }) {
   return (
     <section className="grid grid-cols-1 gap-3 md:grid-cols-3">
-      {BREAK_EVEN_AXES.map((axis) => {
-        const text = breakEvenText(breakEven(state, axis))
+      {RECOVERY_AXES.map((axis) => {
+        const text = recoveryText(recovery(state, axis), axis)
         return (
-          <div key={axis} className={cn("rounded-md px-3 py-2.5", text.reached ? "bg-tint" : "bg-ivory")}>
+          <div key={axis} className={cn("flex flex-col rounded-md px-3 py-2.5", text.reached ? "bg-tint" : "bg-ivory")}>
             <div className="flex items-baseline gap-1 text-tiny text-stone">
-              回本点 · 按{AXIS_LABELS[axis]}
-              <Tip explain={breakEvenExplanation(state, axis)} align={axis === "cny" ? "start" : axis === "ms" ? "end" : "center"} />
+              学习投入回收点 · 按{AXIS_LABELS[axis]}
+              <Tip explain={recoveryExplanation(state, axis)} align={axis === "cny" ? "start" : axis === "ms" ? "end" : "center"} />
             </div>
             <div className={cn("mt-1 text-title", text.reached ? "text-brand" : "text-warm")}>{text.headline}</div>
             <div className="mt-0.5 text-tiny leading-snug text-stone">{text.detail}</div>
+            {text.facts.length ? (
+              <div className="mt-1.5 flex flex-col gap-px text-tiny leading-snug text-warm">
+                {text.facts.map((fact) => (
+                  <span key={fact}>{fact}</span>
+                ))}
+              </div>
+            ) : null}
+            {text.projection ? <div className="mt-1 text-tiny leading-snug text-olive">{text.projection}</div> : null}
           </div>
         )
       })}
@@ -233,16 +253,61 @@ function BreakEvenRow({ state }: { state: EvalState }) {
   )
 }
 
-function CurveChart({ state, axis }: { state: EvalState; axis: Axis }) {
-  const data = curve(state, axis)
-  const point = breakEven(state, axis)
+function CurveSwitch({ withLearning, onChange }: { withLearning: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-tiny text-stone">
+      <span>
+        {withLearning ? "累计曲线：HabitAgent 叠上了学习账（含学习）" : "累计曲线默认只画请求账"}，
+        <LearnMark /> 标出 HabitAgent 学习的那几条，停在那一条上看学习明细。
+      </span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={withLearning}
+        onClick={() => onChange(!withLearning)}
+        // 不经过 cn：它会把 text-tiny 当成颜色类吞掉
+        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-tiny transition-colors ${
+          withLearning ? "border-brand bg-brand text-ivory" : "border-line bg-ivory text-warm hover:bg-sand"
+        }`}
+      >
+        <span aria-hidden>{withLearning ? "●" : "○"}</span>
+        含学习
+      </button>
+    </div>
+  )
+}
+
+function LearnMark() {
+  return (
+    <svg width="10" height="10" viewBox="-5 -5 10 10" aria-label="学习记号" className="inline-block align-[-1px]">
+      <path d={diamond(0, 0, 4)} fill={IVORY} stroke={FAST_COLOR} strokeWidth={1.5} />
+    </svg>
+  )
+}
+
+function diamond(cx: number, cy: number, r: number): string {
+  return `M${cx} ${cy - r}L${cx + r} ${cy}L${cx} ${cy + r}L${cx - r} ${cy}Z`
+}
+
+type DotProps = { cx?: number; cy?: number; index?: number; payload?: CurvePoint }
+
+function FastDot({ cx, cy, payload }: DotProps) {
+  if (cx === undefined || cy === undefined) return <g />
+  if (payload?.learning) return <path d={diamond(cx, cy, 5)} fill={IVORY} stroke={FAST_COLOR} strokeWidth={1.75} />
+  return <circle cx={cx} cy={cy} r={2.5} fill={FAST_COLOR} />
+}
+
+function CurveChart({ state, axis, withLearning }: { state: EvalState; axis: Axis; withLearning: boolean }) {
+  const data = curve(state, axis, withLearning)
+  const point = recovery(state, axis)
   const total = Math.max(state.run?.total ?? 1, 1)
   return (
     <section>
       <div className="flex items-baseline justify-between">
         <SectionTitle className="flex items-baseline gap-1">
           累计{AXIS_LABELS[axis]}
-          <Tip explain={curveExplanation(state, axis)} align="start" />
+          <span className="text-tiny font-normal text-stone">{withLearning ? "· 含学习" : "· 请求账"}</span>
+          <Tip explain={curveExplanation(state, axis, withLearning)} align="start" />
         </SectionTitle>
         <span className="flex items-center gap-3 text-tiny text-stone">
           <Legend color={FAST_COLOR} label={LANE_LABELS.fast} />
@@ -270,27 +335,74 @@ function CurveChart({ state, axis }: { state: EvalState; axis: Axis }) {
               tickFormatter={(value: number) => formatTick(axis, value)}
             />
             <Tooltip
-              formatter={(value, name) => [formatAxis(axis, Number(value)), LANE_LABELS[name as "fast" | "baseline"] ?? String(name)]}
-              labelFormatter={(label) => `第 ${label} 条`}
-              contentStyle={{ background: "#faf9f5", border: `1px solid ${GRID_COLOR}`, borderRadius: 6, fontSize: 12 }}
+              content={({ active, payload }) =>
+                active && payload?.length ? <CurveTooltip point={payload[0].payload as CurvePoint} axis={axis} withLearning={withLearning} /> : null
+              }
             />
             {point.index !== null ? (
               <ReferenceLine
                 x={point.index}
                 stroke={FAST_COLOR}
                 strokeDasharray="3 3"
-                label={{ value: `第 ${point.index} 条回本`, position: "insideTopLeft", fontSize: 11, fill: FAST_COLOR }}
+                label={{ value: `第 ${point.index} 条收回学习投入`, position: "insideTopLeft", fontSize: 11, fill: FAST_COLOR }}
               />
             ) : null}
             <Line type="monotone" dataKey="baseline" stroke={BASE_COLOR} strokeWidth={1.5} strokeDasharray="5 4" dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />
-            <Line type="monotone" dataKey="fast" stroke={FAST_COLOR} strokeWidth={2} dot={{ r: 2.5 }} connectNulls={false} isAnimationActive={false} />
+            <Line
+              type="monotone"
+              dataKey="fast"
+              stroke={FAST_COLOR}
+              strokeWidth={2}
+              dot={(props: DotProps) => <FastDot key={`dot-${props.index}`} {...props} />}
+              connectNulls={false}
+              isAnimationActive={false}
+            />
           </LineChart>
         </ResponsiveContainer>
       </div>
       {point.index === null ? (
-        <div className="mt-1.5 text-tiny text-stone">尚未回本 · 已对比 {point.paired} / {point.total} 条</div>
+        <div className="mt-1.5 text-tiny text-stone">尚未收回学习投入 · 已对比 {point.paired} / {point.total} 条</div>
       ) : null}
     </section>
+  )
+}
+
+function CurveTooltip({ point, axis, withLearning }: { point: CurvePoint; axis: Axis; withLearning: boolean }) {
+  return (
+    <div className="max-w-[18rem] rounded-md border border-line-soft bg-ivory px-2.5 py-1.5 text-tiny leading-snug text-warm shadow-sm">
+      <div className="text-stone">
+        第 {point.index} 条 · 累计{withLearning ? "（HabitAgent 含学习）" : "请求账"}
+      </div>
+      {point.fast !== null ? (
+        <div>
+          <span style={{ color: FAST_COLOR }}>{LANE_LABELS.fast}</span> {formatAxis(axis, point.fast)}
+        </div>
+      ) : null}
+      {point.baseline !== null ? (
+        <div>
+          <span className="text-stone">{LANE_LABELS.baseline}</span> {formatAxis(axis, point.baseline)}
+        </div>
+      ) : null}
+      {point.learning ? <LearningDetail forge={point.learning} /> : null}
+    </div>
+  )
+}
+
+const FORGE_OPERATION_LABELS: Record<EvalForgeData["operation"], string> = { distill: "归纳", repair: "修复", merge: "合并" }
+
+function LearningDetail({ forge }: { forge: EvalForgeData }) {
+  const skill = forge.skill ? ` ${forge.skill}${forge.version !== null ? ` v${forge.version}` : ""}` : ""
+  return (
+    <div className="mt-1 border-t border-line-soft pt-1">
+      <div className="flex items-center gap-1 text-ink">
+        <LearnMark />
+        这条之后学习：{FORGE_OPERATION_LABELS[forge.operation] ?? forge.operation} · {LEARN_LABELS[forge.outcome] ?? forge.outcome}
+        {skill}
+      </div>
+      <div className="text-stone">
+        大模型 token {formatCount(forge.llm_tokens)} · {formatDuration(forge.ms)} · {formatCny(forge.cny)}（记在学习账上）
+      </div>
+    </div>
   )
 }
 

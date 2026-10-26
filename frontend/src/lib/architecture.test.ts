@@ -160,6 +160,26 @@ describe("架构页数据：演示路线", () => {
     expect(REPORT.hitTokenRatio).toBeCloseTo(0.0292, 3)
   })
 
+  it("学习在成本对比里记作一次性投入，回收点与报告一致", () => {
+    const forgeRows = ROUTES.flatMap((r) => r.cost.rows).filter((row) => row.kind === "forge")
+    expect(forgeRows.length).toBeGreaterThan(0)
+    for (const row of forgeRows) expect(row.label).toContain("一次性投入")
+    const cold = ROUTES.find((r) => r.round === 1)!
+    expect(cold.cost.note).toContain(`第 ${REPORT.breakEvenTokens} 条`)
+    expect(cold.cost.note).toContain("学习投入")
+  })
+
+  it("技能工坊区域说明 PoC 同步执行、真实部署可后台异步", () => {
+    const forge = ZONES.find((z) => z.id === "forge")!
+    expect(forge.note).toContain("PoC 同步执行")
+    expect(forge.note).toContain("真实部署可后台异步，不在用户等待路径上")
+  })
+
+  it("用户可见文案不再用旧组名和回本", () => {
+    const all = JSON.stringify({ REPORT, ROUTES, ZONES })
+    expect(all).not.toMatch(/快通道组|基线组|回本/)
+  })
+
   it("走到第 n 步时，经过的节点和连线是前 n 步的并集", () => {
     const route = ROUTES[0]
     const first = visitedUpTo(route, 0)

@@ -35,6 +35,7 @@ from habit_agent.evals import (
     write_report,
 )
 from habit_agent.evals import cli as eval_cli
+from habit_agent.evals.report import REPORT_FORMAT
 from habit_agent.scenarios import CaseKind
 from habit_agent.scenarios.registry import REGISTERED
 from habit_agent.scenarios.s3_tickets import S3Scenario
@@ -350,6 +351,30 @@ def test_break_even_and_hit_ratios_match_hand_computed_values(
     # 33600 39900 → 第 7 条；耗时：学习的 40 秒在 8 条内追不回来
     assert comparison["break_even"] == {"cny": 7, "llm_tokens": 7, "ms": None}
     assert comparison["stays_below"] == {"cny": True, "llm_tokens": True, "ms": None}
+    # 学习投入回收点按两本账算：请求账累计节省（基线 − 快通道）首次超过累计学习投入。
+    # 请求账 token：快 6300 6300 7350 7350 13650 …；节省 0 6300 6300 7350 7350 13650 19950 26250；
+    # 学习 7800（#1）→ 15600（#5 修复）→ 第 7 条 19950 > 15600
+    fast_request = [point["fast_request"]["llm_tokens"] for point in comparison["curve"]]
+    assert fast_request == [6300, 6300, 7350, 7350, 13650, 13650, 13650, 13650]
+    learning = [point["fast_learning"]["llm_tokens"] for point in comparison["curve"]]
+    assert learning == [7800] * 4 + [15600] * 4
+    recovery = comparison["recovery"]
+    assert {axis: recovery[axis]["index"] for axis in recovery} == comparison["break_even"]
+    assert {axis: recovery[axis]["stays"] for axis in recovery} == comparison["stays_below"]
+    # 与旧的回本点（含学习的累计首次低于基线）逐个口径相同
+    for axis in ("cny", "llm_tokens", "ms"):
+        below = [p["index"] for p in comparison["curve"] if p["fast"][axis] < p["baseline"][axis]]
+        assert recovery[axis]["index"] == (below[0] if below else None)
+    tokens = recovery["llm_tokens"]
+    assert (tokens["learning"], tokens["savings"], tokens["at"]) == (15600, 26250, 8)
+    # 命中 #2 #4 #6 #7 #8 每条节省 6300 1050 6300 6300 6300；已收回，不推算
+    assert tokens["mean_hit_saving"] == pytest.approx(5250)
+    assert tokens["hits_to_recover"] is None
+    # 耗时：命中每条比基线慢（750 vs 600 / 100 ms），节省为负，推算不出
+    ms = recovery["ms"]
+    assert (ms["learning"], ms["savings"]) == (40250, 3800 - 5800)
+    assert ms["mean_hit_saving"] == pytest.approx(-250)
+    assert ms["hits_to_recover"] is None
     # 命中 #2 #4 #6 #7 #8：快通道各 750 ms、0 大模型 token、900 Jev token；
     # 基线同批用例耗时 600 100 600 600 600、token 6300 1050 6300 6300 6300
     assert comparison["hit_cases"] == [2, 4, 6, 7, 8]
@@ -385,8 +410,11 @@ def test_report_files_carry_definitions_and_per_case_cumulative_data(
         "superfluous_clarifications",
         "per_request_cost",
         "total_cost",
+        "request_account",
+        "learning_account",
         "break_even",
     }
+    assert data["format"] == REPORT_FORMAT
     fast_cases = data["lanes"][0]["cases"]
     assert [row["cumulative"]["llm_tokens"] for row in fast_cases] == [
         14100,
@@ -403,14 +431,28 @@ def test_report_files_carry_definitions_and_per_case_cumulative_data(
     assert fast_cases[4]["env_changes_before"] == ["s1:rename_amount"]
     markdown = md_path.read_text(encoding="utf-8")
     assert markdown == render_markdown(data)
-    for heading in ("## 指标定义", "## 与设计目标对照（DESIGN 2.3）", "## 回本点与命中比值"):
+    for heading in (
+        "## 指标定义",
+        "## 与设计目标对照（DESIGN 2.3）",
+        "## 学习投入回收点",
+        "## 命中比值",
+    ):
         assert heading in markdown
     assert "| 同类请求快通道命中率 | ≥ 60% | 66.7% | 达标 |" in markdown
     assert "| 陷阱拒绝率 | ≥ 90% | 50.0% | 未达标 |" in markdown
-    assert "| r1 | 第 7 条 | 第 7 条 | 未回本 |" in markdown
-    # Jev 三组数字并排（含工坊的那一份写在括号里），口径与大模型 token、耗时一致
-    assert "| 总账：Jev 调用（其中学习） | 19（1） |" in markdown
-    assert "| 总账：Jev 输入 token（其中学习） | 5,700（300） |" in markdown
+    # 组名：HabitAgent（快通道 + 自进化）对比原有 Agent Loop；表头用短名
+    assert "| 指标 | HabitAgent r1 | 原 Agent Loop r1 |" in markdown
+    assert "HabitAgent（快通道 + 自进化）" in markdown and "原有 Agent Loop" in markdown
+    assert "快通道组" not in markdown and "基线组" not in markdown
+    # 总账拆成请求账、学习账两本，不再有"其中学习"
+    assert "其中学习" not in markdown
+    assert "| 请求账：大模型 token | 13,650 | 39,900 |" in markdown
+    assert "| 学习账：大模型 token | 15,600 | 0 |" in markdown
+    assert "| 请求账：Jev 调用 | 18 | 0 |" in markdown
+    assert "| 学习账：Jev 输入 token | 300 | 0 |" in markdown
+    assert "| r1 | 大模型 token | 15,600 | 26,250（到第 8 条） | 第 7 条 |" in markdown
+    assert "| r1 | 耗时 | 40.2 秒 | -2.0 秒（到第 8 条） | 未收回 | -0.2 秒 | 推算不出" in markdown
+    assert "ADR-0005" in data["definitions"]["learning_account"]
 
 
 # ---------------------------------------------------------------- S3（有副作用的场景）
@@ -534,8 +576,9 @@ def test_cli_generates_a_set_runs_both_lanes_and_writes_the_report(
 
     assert code == 0
     printed = capsys.readouterr().out
-    assert "[快通道组 r1] #2 s1 normal → fast_hit" in printed
-    assert "[基线组 r1] #2 s1 normal → slow" in printed
+    assert "[HabitAgent r1] #2 s1 normal → fast_hit" in printed
+    assert "[原 Agent Loop r1] #2 s1 normal → slow" in printed
+    assert "学习投入回收点" in printed
     assert (out / "report.md").exists() and (out / "report.json").exists()
     assert llm.remaining == 0 and decisions.remaining == 0
 
@@ -597,8 +640,8 @@ def test_cli_parallel_runs_each_lane_with_its_own_clients(
 
     assert code == 0
     printed = capsys.readouterr().out
-    assert "[快通道组 r1] #2 s1 normal → fast_hit" in printed
-    assert "[基线组 r1] #2 s1 normal → slow" in printed
+    assert "[HabitAgent r1] #2 s1 normal → fast_hit" in printed
+    assert "[原 Agent Loop r1] #2 s1 normal → slow" in printed
     assert fast_llm.remaining == 0 and fast_jev.remaining == 0
     assert baseline_llm.remaining == 0
     run = EvalRun.load(out)

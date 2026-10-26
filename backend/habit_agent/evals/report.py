@@ -1,4 +1,4 @@
-"""评测报告：逐条明细、汇总指标、单次成本、总账、回本点，并与 DESIGN 2.3 的目标对照。
+"""评测报告：逐条明细、汇总指标、请求账与学习账、学习投入回收点，并与 DESIGN 2.3 的目标对照。
 
 输出两份文件：`report.json`（机器可读，逐条明细带累计成本，回合 6 的累计曲线直接用）和
 `report.md`（给人看，头部写明每个指标的定义和分母）。指标定义集中在 `METRIC_DEFINITIONS`，
@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import math
 import statistics
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -15,12 +16,22 @@ from pathlib import Path
 from typing import Any
 
 from habit_agent.evals.eval_set import EvalSet
-from habit_agent.evals.runner import LANE_TITLES, CaseResult, EvalRun
+from habit_agent.evals.runner import LANE_FULL_TITLES, LANE_TITLES, CaseResult, EvalRun
 from habit_agent.pricing import DEFAULT_PRICING, Pricing, format_cny
 
 Row = dict[str, Any]
 
+REPORT_FORMAT = 2
+"""report.json 的格式版本。2：总账拆成请求账 / 学习账，回本点改称学习投入回收点并带推算。
+读回旧运行时，格式版本不同的报告会从逐条结果离线重算。"""
+
 METRIC_DEFINITIONS: dict[str, str] = {
+    "lanes": (
+        f"两组。{LANE_FULL_TITLES['fast']}：内部键 fast，打开快通道和技能工坊，从空技能库开始"
+        f"边做边学。{LANE_FULL_TITLES['baseline']}：内部键 baseline，即 DESIGN 的基线，关闭快通道"
+        "和技能工坊，每条请求都由原样保留的 Agent Loop（慢通道）处理。两组按同样顺序处理同一份"
+        "评测集。"
+    ),
     "hit_rate": (
         "命中率 = 同类请求（普通变体 + 缺参数用例）中路径为 fast_hit 的条数 / 同类请求条数"
         "（DESIGN 16）。冷启动的那几条也在分母里。"
@@ -62,25 +73,39 @@ METRIC_DEFINITIONS: dict[str, str] = {
         "token、端到端耗时；不含技能工坊。耗时不含反问时等待用户回答的时间（模拟用户即时作答，"
         "等待记为 wait_ms，22 之前的运行目录没有这一项，读回为 0）。"
     ),
+    "request_account": (
+        "请求账 = 各条单次成本之和：大模型 token、Jev（请求内的决策调用）、端到端耗时、估算费用。"
+        "两组都有，直接对比。估算费用（元）按单价表：大模型 token 按慢通道模型计价，Jev 按输入 "
+        "token 计价（与演示界面同一个计价函数）。"
+    ),
+    "learning_account": (
+        "学习账 = 技能工坊的全部投入：D5/D6 的 Jev 调用、forge 模型、重放与回归验证的耗时与费用"
+        "（按 forge 模型计价）。只有 HabitAgent 有。学习是 Harness 的一次性投入，单独记账，不计入"
+        "任何一组的请求账；学到的技能只有快通道会用（原有 Agent Loop 不读技能库），所以学习不能"
+        "省略，用学习投入回收点衡量它多久收回。PoC 里学习同步执行（ADR-0005），真实部署可在回复"
+        "用户后后台进行，不在用户等待路径上。"
+    ),
     "total_cost": (
-        "总账 = 一组运行的全部消耗：各条单次成本之和 + 技能工坊（D5/D6 的 Jev 调用、forge 模型、"
-        "重放与回归验证的耗时）。估算费用（元）按单价表：单次成本里的大模型 token 按慢通道模型"
-        "计价，技能工坊按 forge 模型计价，Jev 按输入 token 计价（与演示界面同一个计价函数）。"
-        "Jev 的调用次数、输入 token 和耗时"
-        "各给三个数：`request_*` 只算请求内（快通道和慢通道的决策调用），`forge_*` 只算技能工坊"
-        "的 D5/D6，不带前缀的是两者合计（与大模型 token、耗时的口径一致）。"
+        "合计 = 请求账 + 学习账（DESIGN 16 的总账）。report.json 的 `summary.total` 里 `request_*` "
+        "是请求账、`forge_*` 是学习账、不带前缀的是合计（大模型 token、Jev 调用次数、Jev 输入 "
+        "token、Jev 耗时、耗时、费用都按这个规则）；逐条明细的 `cumulative` 是合计的累计，"
+        "`cumulative_request` / `cumulative_learning` 分别是两本账的累计。"
     ),
     "break_even": (
-        "回本点 = 快通道组累计总账首次低于基线组累计总账时的用例序号（同一遍内按序号配对）。"
-        "分别按估算费用（元）、大模型 token（输入 + 输出，含技能工坊）、耗时（含学习耗时）计算，"
-        "并标出之后是否一直低于基线。"
+        "学习投入回收点（字段名沿用 break_even）= 请求账上的累计节省（原有 Agent Loop 请求账 − "
+        "HabitAgent 请求账）首次超过 HabitAgent 累计学习投入时的用例序号（同一遍内按序号配对）。"
+        '它与"HabitAgent 合计首次低于原有 Agent Loop 合计"是同一个条件，结果相同。分别按估算'
+        "费用（元）、大模型 token、耗时计算，并标出之后是否一直保持收回。未收回时给出推算：按"
+        "目前命中用例平均每条的节省（原有 Agent Loop 同一条的单次成本 − HabitAgent 的单次成本），"
+        "还要大约多少条命中才能收回；这只是推算，没有计入以后的回退和学习。"
     ),
     "hit_latency_ratio": (
-        "命中耗时比 = 快通道组 fast_hit 用例端到端耗时的中位数 / 基线组同一批用例耗时的中位数。"
+        "命中耗时比 = HabitAgent fast_hit 用例端到端耗时的中位数 / 原有 Agent Loop 同一批用例耗时"
+        "的中位数。"
     ),
     "hit_token_ratio": (
-        "命中 token 比 = 快通道组 fast_hit 用例大模型 token（输入 + 输出）的中位数 / 基线组同一批"
-        "用例的中位数；另列含 Jev 输入 token 的口径。"
+        "命中 token 比 = HabitAgent fast_hit 用例大模型 token（输入 + 输出）的中位数 / 原有 Agent "
+        "Loop 同一批用例的中位数；另列含 Jev 输入 token 的口径。"
     ),
 }
 
@@ -98,6 +123,8 @@ SAME_KIND = ("normal", "missing_param")
 SHOULD_NOT_HIT = ("trap", "precondition_unmet")
 FAST_PATHS = ("fast_hit", "fast_fallback")
 AXES = ("cny", "llm_tokens", "ms")
+REQUEST_KEYS = {"cny": "request_cny", "llm_tokens": "llm_tokens", "ms": "ms"}
+"""每个口径上一条用例单次成本（请求账）的字段。"""
 
 
 def _ratio(numerator: float, denominator: float) -> float | None:
@@ -115,9 +142,11 @@ def path_label(path: str, reason: str | None) -> str:
 def case_rows(
     results: Sequence[CaseResult], pricing: Pricing, *, agent_model: str, forge_model: str
 ) -> list[Row]:
-    """逐条明细：单次成本、学习成本、估算费用（元），以及到这一条为止的累计总账。"""
+    """逐条明细：单次成本、学习成本、估算费用（元），以及到这一条为止两本账各自和合计的累计。"""
     rows: list[Row] = []
     totals = dict.fromkeys(AXES, 0.0)
+    request_totals = dict.fromkeys(AXES, 0.0)
+    learning_totals = dict.fromkeys(AXES, 0.0)
     for result in sorted(results, key=lambda r: r.index):
         cost = result.cost
         tokens = cost.llm_tokens
@@ -181,7 +210,14 @@ def case_rows(
         totals["cny"] += row["total_cny"]
         totals["llm_tokens"] += row["total_llm_tokens"]
         totals["ms"] += row["total_ms"]
+        for axis in AXES:
+            request_totals[axis] += row[REQUEST_KEYS[axis]]
+        learning_totals["cny"] += forge_cny
+        learning_totals["llm_tokens"] += forge_tokens
+        learning_totals["ms"] += forge_ms
         row["cumulative"] = dict(totals)
+        row["cumulative_request"] = dict(request_totals)
+        row["cumulative_learning"] = dict(learning_totals)
         rows.append(row)
     return rows
 
@@ -302,7 +338,8 @@ def summarize(rows: Sequence[Row], eval_set: EvalSet) -> Row:
 
 
 def compare(fast: Sequence[Row], baseline: Sequence[Row]) -> Row:
-    """同一遍的快通道组与基线组：累计曲线、回本点、命中请求与慢通道的比值。"""
+    """同一遍的 HabitAgent 与原有 Agent Loop：累计曲线（合计与两本账）、学习投入回收点、命中
+    请求与慢通道的比值。"""
     base_by_index = {row["index"]: row for row in baseline}
     paired = [row for row in fast if row["index"] in base_by_index]
     curve = [
@@ -310,18 +347,15 @@ def compare(fast: Sequence[Row], baseline: Sequence[Row]) -> Row:
             "index": row["index"],
             "fast": row["cumulative"],
             "baseline": base_by_index[row["index"]]["cumulative"],
+            "fast_request": row["cumulative_request"],
+            "baseline_request": base_by_index[row["index"]]["cumulative_request"],
+            "fast_learning": row["cumulative_learning"],
         }
         for row in paired
     ]
-    break_even: dict[str, int | None] = {}
-    stays_below: dict[str, bool | None] = {}
-    for axis in AXES:
-        below = [point["fast"][axis] < point["baseline"][axis] for point in curve]
-        first = next((i for i, flag in enumerate(below) if flag), None)
-        break_even[axis] = curve[first]["index"] if first is not None else None
-        stays_below[axis] = all(below[first:]) if first is not None else None
     hits = [row for row in paired if row["path"] == "fast_hit"]
     base_hits = [base_by_index[row["index"]] for row in hits]
+    recovery = {axis: _recovery(curve, hits, base_hits, axis) for axis in AXES}
 
     def median_ratio(key: Callable[[Row], float]) -> float | None:
         fast_median = _median([key(row) for row in hits])
@@ -333,14 +367,43 @@ def compare(fast: Sequence[Row], baseline: Sequence[Row]) -> Row:
     return {
         "paired_cases": len(paired),
         "curve": curve,
-        "break_even": break_even,
-        "stays_below": stays_below,
+        "break_even": {axis: point["index"] for axis, point in recovery.items()},
+        "stays_below": {axis: point["stays"] for axis, point in recovery.items()},
+        "recovery": recovery,
         "hit_cases": [row["index"] for row in hits],
         "hit_latency_ratio": median_ratio(lambda row: row["ms"]),
         "hit_token_ratio": median_ratio(lambda row: row["llm_tokens"]),
         "hit_token_ratio_with_jev": median_ratio(
             lambda row: row["llm_tokens"] + row["jev_input_tokens"]
         ),
+    }
+
+
+def _recovery(
+    curve: Sequence[Row], hits: Sequence[Row], base_hits: Sequence[Row], axis: str
+) -> Row:
+    """一个口径上的学习投入回收点：请求账累计节省首次超过累计学习投入的序号，以及推算。
+
+    原有 Agent Loop 不学习，所以"节省 > 学习"与"HabitAgent 合计 < 原有 Agent Loop 合计"等价。"""
+    savings = [p["baseline_request"][axis] - p["fast_request"][axis] for p in curve]
+    learning = [p["fast_learning"][axis] for p in curve]
+    recovered = [s > spent for s, spent in zip(savings, learning, strict=True)]
+    first = next((i for i, flag in enumerate(recovered) if flag), None)
+    key = REQUEST_KEYS[axis]
+    per_hit = [base[key] - row[key] for row, base in zip(hits, base_hits, strict=True)]
+    mean_hit_saving = statistics.fmean(per_hit) if per_hit else None
+    gap = learning[-1] - savings[-1] if curve else None
+    hits_to_recover: int | None = None
+    if gap is not None and gap >= 0 and mean_hit_saving is not None and mean_hit_saving > 0:
+        hits_to_recover = max(1, math.ceil(gap / mean_hit_saving))
+    return {
+        "index": curve[first]["index"] if first is not None else None,
+        "stays": all(recovered[first:]) if first is not None else None,
+        "at": curve[-1]["index"] if curve else None,
+        "learning": learning[-1] if curve else 0,
+        "savings": savings[-1] if curve else 0,
+        "mean_hit_saving": mean_hit_saving,
+        "hits_to_recover": hits_to_recover,
     }
 
 
@@ -411,6 +474,7 @@ def build_report(run: EvalRun, pricing: Pricing = DEFAULT_PRICING) -> Row:
             }
         )
     return {
+        "format": REPORT_FORMAT,
         "definitions": METRIC_DEFINITIONS,
         "eval_set": run.eval_set.header.to_dict()
         | {"env_changes": [step.to_dict() for step in run.eval_set.env_changes]},
@@ -449,6 +513,25 @@ def _cny(value: float | None) -> str:
     return format_cny(value)
 
 
+def _duration(ms: float | None) -> str:
+    if ms is None:
+        return "—"
+    if abs(ms) >= 60_000:
+        return f"{ms / 60_000:.1f} 分钟"
+    return f"{ms / 1000:.1f} 秒"
+
+
+AXIS_TITLES = {"cny": "估算费用", "llm_tokens": "大模型 token", "ms": "耗时"}
+
+
+def _axis(axis: str, value: float | None) -> str:
+    if axis == "cny":
+        return _cny(value)
+    if axis == "ms":
+        return _duration(value)
+    return _num(value)
+
+
 def _met(value: bool | None) -> str:
     return {True: "达标", False: "未达标", None: "—"}[value]
 
@@ -462,6 +545,35 @@ def _table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
         )
 
     return [line(header), line(["---"] * len(header)), *(line(row) for row in rows)]
+
+
+def _account_rows(title: str, prefix: str) -> list[tuple[str, Callable[[Row], str]]]:
+    """一本账（`request` 请求账 / `forge` 学习账）在汇总表里的几行。"""
+
+    def field(name: str, render: Callable[[Any], str]) -> Callable[[Row], str]:
+        return lambda s: render(s["total"][f"{prefix}_{name}"])
+
+    return [
+        (f"{title}：大模型 token", field("llm_tokens", _num)),
+        (f"{title}：Jev 调用", field("jev_calls", _num)),
+        (f"{title}：Jev 输入 token", field("jev_input_tokens", _num)),
+        (f"{title}：耗时 ms", field("ms", _num)),
+        (f"{title}：估算费用（元）", field("cny", _cny)),
+    ]
+
+
+def _recovered(point: Mapping[str, Any]) -> str:
+    if point["index"] is None:
+        return "未收回"
+    return f"第 {point['index']} 条" + ("" if point["stays"] else "（之后又跌回）")
+
+
+def _projection(point: Mapping[str, Any]) -> str:
+    if point["hits_to_recover"] is not None:
+        return f"约 {point['hits_to_recover']} 条（推算）"
+    if point["savings"] > point["learning"]:
+        return "已收回"
+    return "推算不出（命中没有节省）"
 
 
 def _lane_title(entry: Mapping[str, Any]) -> str:
@@ -490,6 +602,8 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         f"- 用例类型：{kinds}；每个场景前 {header['leading_normals']} 条为普通变体",
         f"- 措辞改写模型：{header['rewrite_model'] or '未改写'}",
         f"- 环境变化：{changes or '无'}",
+        f"- 两组：{LANE_FULL_TITLES['fast']}（表中简称 {LANE_TITLES['fast']}）对比"
+        f" {LANE_FULL_TITLES['baseline']}（表中简称 {LANE_TITLES['baseline']}）",
         f"- 模型：慢通道 {report['models']['agent']}，技能工坊 {report['models']['forge']}",
         f"- 单价：{report['pricing']['source']}",
     ]
@@ -552,29 +666,8 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         ("单次成本：平均大模型 token", lambda s: _num(s["per_request"]["mean_llm_tokens"])),
         ("单次成本：平均耗时 ms", lambda s: _num(s["per_request"]["mean_ms"])),
         ("单次成本：平均费用（元）", lambda s: _cny(s["per_request"]["mean_cny"])),
-        (
-            "总账：大模型 token（其中学习）",
-            lambda s: f"{_num(s['total']['llm_tokens'])}（{_num(s['total']['forge_llm_tokens'])}）",
-        ),
-        (
-            "总账：Jev 调用（其中学习）",
-            lambda s: f"{_num(s['total']['jev_calls'])}（{_num(s['total']['forge_jev_calls'])}）",
-        ),
-        (
-            "总账：Jev 输入 token（其中学习）",
-            lambda s: (
-                f"{_num(s['total']['jev_input_tokens'])}"
-                f"（{_num(s['total']['forge_jev_input_tokens'])}）"
-            ),
-        ),
-        (
-            "总账：耗时 ms（其中学习）",
-            lambda s: f"{_num(s['total']['ms'])}（{_num(s['total']['forge_ms'])}）",
-        ),
-        (
-            "总账：估算费用（元，其中学习）",
-            lambda s: f"{_cny(s['total']['cny'])}（{_cny(s['total']['forge_cny'])}）",
-        ),
+        *_account_rows("请求账", "request"),
+        *_account_rows("学习账", "forge"),
         ("技能工坊", lambda s: f"{s['total']['forge_runs']} 次 {s['total']['forge_outcomes']}"),
     ]
     out += _table(
@@ -585,42 +678,56 @@ def render_markdown(report: Mapping[str, Any]) -> str:
 
     comparisons = [repeat for repeat in report["repeats"] if repeat["comparison"]]
     if comparisons:
-        out += ["## 回本点与命中比值", ""]
+        out += ["## 学习投入回收点", ""]
+        out += [
+            "学习是 Harness 的一次性投入，单独记账。回收点 = 请求账上的累计节省（"
+            f"{LANE_TITLES['baseline']} − {LANE_TITLES['fast']}）首次超过累计学习投入的用例序号；"
+            "未收回时按目前命中用例平均每条的节省推算还要多少条命中（推算，不计以后的回退和学习）。",
+            "",
+        ]
         rows = []
         for repeat in comparisons:
-            comparison = repeat["comparison"]
-            point = comparison["break_even"]
-            stays = comparison["stays_below"]
-
-            def be(
-                axis: str, point: Mapping[str, Any] = point, stays: Mapping[str, Any] = stays
-            ) -> str:
-                if point[axis] is None:
-                    return "未回本"
-                return f"第 {point[axis]} 条" + ("" if stays[axis] else "（之后又高于基线）")
-
-            rows.append(
-                [
-                    f"r{repeat['repeat']}",
-                    be("cny"),
-                    be("llm_tokens"),
-                    be("ms"),
-                    _pct(comparison["hit_latency_ratio"]),
-                    _pct(comparison["hit_token_ratio"]),
-                    _pct(comparison["hit_token_ratio_with_jev"]),
-                ]
-            )
+            recovery = repeat["comparison"].get("recovery") or {}
+            for axis in AXES:
+                point = recovery.get(axis)
+                if point is None:
+                    continue
+                rows.append(
+                    [
+                        f"r{repeat['repeat']}",
+                        AXIS_TITLES[axis],
+                        _axis(axis, point["learning"]),
+                        f"{_axis(axis, point['savings'])}（到第 {point['at']} 条）",
+                        _recovered(point),
+                        _axis(axis, point["mean_hit_saving"]),
+                        _projection(point),
+                    ]
+                )
         out += _table(
             [
                 "遍",
-                "回本点（费用）",
-                "回本点（token）",
-                "回本点（耗时）",
-                "命中耗时比",
-                "命中 token 比",
-                "命中 token 比（含 Jev）",
+                "口径",
+                "学习投入",
+                "请求账累计节省",
+                "回收点",
+                "平均每条命中节省",
+                "推算还需命中",
             ],
             rows,
+        )
+        out.append("")
+        out += ["## 命中比值", ""]
+        out += _table(
+            ["遍", "命中耗时比", "命中 token 比", "命中 token 比（含 Jev）"],
+            [
+                [
+                    f"r{repeat['repeat']}",
+                    _pct(repeat["comparison"]["hit_latency_ratio"]),
+                    _pct(repeat["comparison"]["hit_token_ratio"]),
+                    _pct(repeat["comparison"]["hit_token_ratio_with_jev"]),
+                ]
+                for repeat in comparisons
+            ],
         )
         out.append("")
 
@@ -690,7 +797,8 @@ def render_markdown(report: Mapping[str, Any]) -> str:
                     _num(row["ms"]),
                     str(row["clarifications"]),
                     learned,
-                    _cny(row["cumulative"]["cny"]),
+                    _cny(row["cumulative_request"]["cny"]),
+                    _cny(row["cumulative_learning"]["cny"]),
                     env + row["request"],
                 ]
             )
@@ -707,7 +815,8 @@ def render_markdown(report: Mapping[str, Any]) -> str:
                 "耗时 ms",
                 "反问",
                 "学习",
-                "累计费用（元）",
+                "累计请求账（元）",
+                "累计学习账（元）",
                 "请求",
             ],
             rows,

@@ -38,6 +38,7 @@ from habit_agent.evals import (
     Pricing,
     build_report,
 )
+from habit_agent.evals.report import REPORT_FORMAT
 from habit_agent.evals.runner import Lane, OnCase
 from habit_agent.llm import ChatMessage, LLMResponse
 from habit_agent.scenarios import CaseKind
@@ -333,7 +334,15 @@ def test_background_eval_streams_progress_per_case_then_the_report_summary(
     markdown = setup.client.get(f"/api/evals/runs/{RUN_ID}/report.md")
     assert markdown.status_code == 200
     assert markdown.text.startswith("# 评测报告：tiny")
-    assert "| r1 | 未回本 | 未回本 | 未回本 |" in markdown.text
+    # 3 条内都没收回学习投入；token 和费用按命中 #2 的节省推算还要 1 条命中，耗时推算不出
+    assert (
+        "| r1 | 大模型 token | 7,800 | 6,300（到第 3 条） | 未收回 | 6,300 | 约 1 条（推算） |"
+        in markdown.text
+    )
+    assert (
+        "| r1 | 耗时 | 20.2 秒 | -0.4 秒（到第 3 条） | 未收回 | -0.1 秒 "
+        "| 推算不出（命中没有节省） |" in markdown.text
+    )
 
 
 def test_eval_uses_its_own_skill_library_and_leaves_the_demo_untouched(
@@ -366,7 +375,28 @@ def test_report_with_an_old_price_table_is_recomputed_offline(
     assert report["lanes"][0]["summary"]["total"]["cny"] == pytest.approx(1.745)
     markdown = setup.client.get(f"/api/evals/runs/{RUN_ID}/report.md").text
     assert markdown.startswith("# 评测报告：tiny") and "$" not in markdown
-    assert "¥1.75" in markdown
+    # 最后一条的累计请求账 ¥0.782、累计学习账 ¥0.963
+    assert "| ¥0.7820 | ¥0.9630 |" in markdown
+    assert backends.all_used()
+
+
+def test_report_in_an_older_format_is_rebuilt_offline(
+    finished: tuple[Setup, Backends, list[dict[str, Any]]],
+) -> None:
+    """单价表没变、但报告是两本账之前的格式（总账写"其中学习"）：取报告时按新格式重算。"""
+    setup, backends, _ = finished
+    out = setup.runs_dir / RUN_ID
+    stale = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    del stale["format"]
+    (out / "report.json").write_text(json.dumps(stale), encoding="utf-8")
+    (out / "report.md").write_text("# 旧报告 总账（其中学习）", encoding="utf-8")
+
+    report = setup.client.get(f"/api/evals/runs/{RUN_ID}/report").json()
+
+    assert report["format"] == REPORT_FORMAT
+    assert "recovery" in report["repeats"][0]["comparison"]
+    markdown = setup.client.get(f"/api/evals/runs/{RUN_ID}/report.md").text
+    assert "## 学习投入回收点" in markdown and "其中学习" not in markdown
     assert backends.all_used()
 
 
