@@ -47,6 +47,7 @@ Parent: `.scratch/habit-agent/PRD.md`
 12. **（已在 23 解决）Vite 代理端口写死 8000**（`frontend/vite.config.ts`），现在可用 `HABIT_API_PORT` 覆盖。
 13. **`cn` 会吞掉自定义字号类。** `lib/utils.ts` 用的是 npm 包 `cn`，它把 `text-tiny` / `text-small` 当颜色类合并掉：`cn("text-tiny text-silver")` 返回 `"text-silver"`。不少 `cn("text-small", …颜色)` 的字号实际没生效。可考虑换成配置了自定义字号的 tailwind-merge；修了以后这些位置的字号会变，需要整体看一遍排版。
 14. **回合 6 逐条明细缺反问次数和 Jev 调用次数**：`eval_progress` 的 cost 不带这两项（report.py 的 case_rows 里有），需要后端加字段。
+15. **学习同步执行，占用请求之间的时间。** 技能工坊学完才接下一条（ADR-0005），评测里学习 10.7 分钟直接排在请求之间。真实 Harness 应在回复用户后后台学习，不在用户等待路径上；改成异步要处理学习期间同类请求的并发（还没入库时仍走慢通道、去重、版本冲突）。25 先在展示上把学习单独记账。
 
 ## Acceptance criteria
 
