@@ -241,7 +241,8 @@ export type SummaryKey =
   | "hit_token_ratio"
   | "mean_cny"
   | "mean_tokens"
-  | "mean_ms"
+  | "mean_ms_hit"
+  | "mean_ms_miss"
   | "request_account"
   | "learning_account"
   | "forge_runs"
@@ -318,15 +319,8 @@ export function summaryRows(state: EvalState): SummaryRow[] {
       baseline: ratio(base, (s) => (s.mean_llm_tokens === null ? "—" : formatCount(s.mean_llm_tokens))),
       verdict: null,
     },
-    {
-      key: "mean_ms",
-      title: "单次成本：平均耗时",
-      target: null,
-      fast: ratio(fast, (s) => (s.mean_ms === null ? "—" : formatDuration(s.mean_ms))),
-      baseline: ratio(base, (s) => (s.mean_ms === null ? "—" : formatDuration(s.mean_ms))),
-      verdict: null,
-    },
-    {
+    hitSplitRow(state, "mean_ms_hit"),
+    hitSplitRow(state, "mean_ms_miss"),    {
       key: "request_account",
       title: "请求账：费用 · 耗时",
       target: null,
@@ -353,8 +347,35 @@ export function summaryRows(state: EvalState): SummaryRow[] {
   ]
 }
 
-function requestAccount(totals: EvalTotalsData): string {
-  return `${formatCny(requestTotal(totals, "cny"))} · ${formatDuration(requestTotal(totals, "ms"))}`
+export type HitSplit = { cases: number; fast: number; baseline: number }
+
+/** 按 HabitAgent 是否命中快通道把两组都完成的用例分开，各取单次耗时的平均。原有 Agent Loop
+ * 取同一批序号，两边比的是同样的请求。没有这类用例时为 null。 */
+export function hitSplit(state: EvalState, hit: boolean): HitSplit | null {
+  const base = new Map(state.progress.baseline.map((item) => [item.index, item]))
+  const cases = state.progress.fast.filter((item) => base.has(item.index) && (item.path === "fast_hit") === hit)
+  if (!cases.length) return null
+  const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length
+  return {
+    cases: cases.length,
+    fast: mean(cases.map((item) => item.cost.ms)),
+    baseline: mean(cases.map((item) => base.get(item.index)!.cost.ms)),
+  }
+}
+
+function hitSplitRow(state: EvalState, key: "mean_ms_hit" | "mean_ms_miss"): SummaryRow {
+  const split = hitSplit(state, key === "mean_ms_hit")
+  return {
+    key,
+    title: key === "mean_ms_hit" ? "单次耗时：命中快通道的用例" : "单次耗时：没命中、走慢通道的用例",
+    target: null,
+    fast: split ? `${formatDuration(split.fast)}（${split.cases} 条）` : "—",
+    baseline: split ? formatDuration(split.baseline) : "—",
+    verdict: null,
+  }
+}
+
+function requestAccount(totals: EvalTotalsData): string {  return `${formatCny(requestTotal(totals, "cny"))} · ${formatDuration(requestTotal(totals, "ms"))}`
 }
 
 function learningAccount(totals: EvalTotalsData): string {

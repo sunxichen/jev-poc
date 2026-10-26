@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { reduceEvents } from "@/lib/demo-state"
 import type { EvalLaneSummaryData, EvalProgressData, EvalSummaryData } from "@/lib/events.generated"
 import { evalFromSnapshot, type EvalLane } from "@/lib/eval-state"
-import { AXIS_LABELS, caseRows, curve, formatTick, recovery, recoveryText, statusLine, summaryRows } from "@/lib/eval-view"
+import { AXIS_LABELS, caseRows, curve, formatTick, hitSplit, recovery, recoveryText, statusLine, summaryRows } from "@/lib/eval-view"
 import { EventScript } from "@/test/fixtures"
 
 const RUN = "s1-smoke-n4-20261021-093000"
@@ -320,8 +320,27 @@ describe("后台评测：汇总表与读回的运行", () => {
     expect(formatTick("cny", 0.25)).toBe("¥0.25")
   })
 
-  it("运行中汇总取最新一条进度，目标一栏显示运行中", () => {
-    const state = reduceEvents(fullRun().events).eval
+  it("单次耗时按 HabitAgent 是否命中拆成两行，原有 Agent Loop 取同样的序号", () => {
+    const cost = (ms: number) => ({ llm_tokens: 1000, llm_cached_tokens: 0, jev_input_tokens: 0, ms, cny: 0.01 })
+    const script = started(new EventScript())
+    // HabitAgent 第 1 条走慢通道、第 2、3 条命中、第 4 条退回；原 Loop 只做到第 3 条
+    const fastMs = [5000, 1000, 2000, 6000]
+    const baseMs = [4000, 4000, 6000]
+    fastMs.forEach((ms, i) => {
+      const extra = { cost: cost(ms), path: (i === 1 || i === 2 ? "fast_hit" : i === 3 ? "fast_fallback" : "slow") as EvalProgressData["path"] }
+      script.emit("eval_progress", progress("fast", i + 1, { cny: 0.01 * (i + 1) }, extra))
+    })
+    baseMs.forEach((ms, i) => script.emit("eval_progress", progress("baseline", i + 1, { cny: 0.01 * (i + 1) }, { cost: cost(ms) })))
+    const state = reduceEvents(script.events).eval
+    expect(hitSplit(state, true)).toEqual({ cases: 2, fast: 1500, baseline: 5000 })
+    expect(hitSplit(state, false)).toEqual({ cases: 1, fast: 5000, baseline: 4000 })
+    const rows = Object.fromEntries(summaryRows(state).map((r) => [r.key, r]))
+    expect(rows.mean_ms_hit).toMatchObject({ title: "单次耗时：命中快通道的用例", fast: "1.5 秒（2 条）", baseline: "5.0 秒" })
+    expect(rows.mean_ms_miss).toMatchObject({ title: "单次耗时：没命中、走慢通道的用例", fast: "5.0 秒（1 条）", baseline: "4.0 秒" })
+    expect(hitSplit(reduceEvents(started(new EventScript()).events).eval, true)).toBeNull()
+  })
+
+  it("运行中汇总取最新一条进度，目标一栏显示运行中", () => {    const state = reduceEvents(fullRun().events).eval
     const rows = Object.fromEntries(summaryRows(state).map((r) => [r.key, r]))
     expect(rows.success_rate).toMatchObject({ fast: "100.0%（4/4）", verdict: "运行中" })
     expect(rows.hit_token_ratio.fast).toBe("结束后计算")

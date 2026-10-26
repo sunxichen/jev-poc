@@ -23,6 +23,7 @@ import {
   recovery,
   recoveryText,
   requestTotal,
+  hitSplit,
   summaryRows,
   type Axis,
   type SummaryKey,
@@ -345,18 +346,24 @@ export function metricExplanation(state: EvalState, key: SummaryKey): Explanatio
           base?.mean_llm_tokens != null && `原有 Agent Loop ${formatCount(base.mean_llm_tokens)} / 条`,
         ]),
       }
-    case "mean_ms":
+    case "mean_ms_hit":
+    case "mean_ms_miss": {
+      const hit = key === "mean_ms_hit"
+      const split = hitSplit(state, hit)
       return {
-        title: "单次成本：平均耗时",
-        what: "一条请求从收到到返回结果的端到端耗时，不含技能工坊。",
-        how: "反问时等用户回答的时间不算（模拟用户即时作答，等待单独记）。Jev 只计调用本身的耗时。平均 = 总和 / 已完成条数。",
-        read: "越低越好。回退的用例要先试快通道、再从头想一遍，会比基线还慢一点，所以平均值会被回退拉高。",
+        title: hit ? "单次耗时：命中快通道的用例" : "单次耗时：没命中、走慢通道的用例",
+        what: hit
+          ? "HabitAgent 凭经验直接办的那些请求，各自从收到到返回结果的耗时，和原有 Agent Loop 处理同样请求的耗时对比。"
+          : "HabitAgent 没有凭经验直接办的请求：技能库里还没有这类技能、陷阱被拒、缺参数、前置条件不满足等，先试快通道再从头想一遍。",
+        how: "按 HabitAgent 这一条有没有命中快通道分组，原有 Agent Loop 取同样的序号；平均 = 这一组用例的单次耗时之和 / 条数。耗时不含等用户回答反问的时间，不含技能工坊。",
+        read: hit
+          ? "越低越好，这是快通道的速度优势。确定性的技能（如报表）几乎不调用大模型，最快；需要大模型读文件的技能（如文档抽取）省得少。"
+          : "这一组 HabitAgent 会比原有 Agent Loop 慢一点：多了一次查经验（Jev 判定没有合适的技能），之后和原 Loop 一样从头想。结果不会变差。",
         facts: compact([
-          fast?.mean_ms != null && `HabitAgent ${formatDuration(fast.mean_ms)} / 条`,
-          base?.mean_ms != null && `原有 Agent Loop ${formatDuration(base.mean_ms)} / 条`,
+          split && `${split.cases} 条：HabitAgent ${formatDuration(split.fast)} / 条，原有 Agent Loop ${formatDuration(split.baseline)} / 条`,
         ]),
       }
-    case "request_account":
+    }    case "request_account":
       return {
         title: "请求账：费用 · 耗时",
         what: "每组所有请求自身花掉的估算费用和耗时之和，也就是单次成本加起来，不含学习。两组都有，直接对比。",
