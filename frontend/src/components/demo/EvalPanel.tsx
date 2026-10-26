@@ -3,7 +3,7 @@ import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Too
 
 import { InfoTip, SectionTitle } from "@/components/demo/primitives"
 import type { EvalControls } from "@/hooks/useEval"
-import { evalReportUrl } from "@/lib/api"
+import { evalReportUrl, type EvalRunInfo } from "@/lib/api"
 import {
   breakEvenExplanation,
   caseColumnExplanation,
@@ -72,7 +72,7 @@ export function EvalPanel({ controls }: { controls: EvalControls }) {
           </>
         ) : (
           <div className="rounded-md bg-ivory px-4 py-6 text-small leading-relaxed text-stone">
-            {loaded ? "这次运行没有记录。" : "还没有评测在跑。选好评测集和条数后点「启动评测」，或者读回一次已有的运行。"}
+            {loaded ? "这次运行没有记录。" : "还没有评测在跑。选好评测集和条数后点「启动评测」，或者在「已有运行」里选一次。"}
           </div>
         )}
       </div>
@@ -84,7 +84,6 @@ function EvalHeader({ controls }: { controls: EvalControls }) {
   const { view, loaded, sets, runs, message, pending } = controls
   const [setName, setSetName] = useState<string>("")
   const [limit, setLimit] = useState<string>(String(DEFAULT_LIMIT))
-  const [runId, setRunId] = useState<string>("")
   const running = !loaded && view.status === "running"
 
   useEffect(() => {
@@ -168,33 +167,26 @@ function EvalHeader({ controls }: { controls: EvalControls }) {
         <span className="h-4 w-px bg-line" aria-hidden />
         <label className="flex items-center gap-2">
           已有运行
+          {/* 选中即读回；第一项是事件流里的实时运行 */}
           <select
-            className="max-w-[18rem] rounded-sm border border-line-soft bg-paper px-1.5 py-0.5 text-small text-ink"
-            value={runId}
-            onChange={(e) => setRunId(e.target.value)}
+            className="max-w-[24rem] rounded-sm border border-line-soft bg-paper px-1.5 py-0.5 text-small text-ink"
+            value={controls.loadedId ?? ""}
+            disabled={pending}
+            onChange={(e) => (e.target.value ? void controls.load(e.target.value) : controls.showLive())}
             aria-label="已有运行"
           >
-            <option value="">选择一次运行</option>
-            {runs.map((r) => (
-              <option key={r.run_id} value={r.run_id}>
-                {r.run_id}（{RUN_STATUS[r.status] ?? r.status}）
-              </option>
-            ))}
+            <option value="">{controls.liveId ? `实时：${controls.liveId}` : "实时（还没有启动过评测）"}</option>
+            {runs
+              .filter((r) => r.run_id !== controls.liveId)
+              .sort((a, b) => Number(b.featured) - Number(a.featured))
+              .map((r) => (
+                <option key={r.run_id} value={r.run_id}>
+                  {runLabel(r)}
+                </option>
+              ))}
           </select>
         </label>
-        <button
-          type="button"
-          disabled={!runId || pending}
-          onClick={() => void controls.load(runId)}
-          className={cn("rounded-full px-3 py-1 text-small text-warm hover:bg-sand", (!runId || pending) && "cursor-not-allowed opacity-60")}
-        >
-          读回
-        </button>
-        {loaded ? (
-          <button type="button" onClick={controls.showLive} className="rounded-full px-3 py-1 text-small text-warm hover:bg-sand">
-            回到实时
-          </button>
-        ) : null}
+        {pending ? <span className="text-tiny text-stone">读取中……</span> : null}
         {view.run && view.status !== "running" ? (
           <a className="text-small text-brand underline-offset-2 hover:underline" href={evalReportUrl(view.run.run_id)} target="_blank" rel="noreferrer">
             报告
@@ -204,6 +196,12 @@ function EvalHeader({ controls }: { controls: EvalControls }) {
       </div>
     </section>
   )
+}
+
+function runLabel(run: EvalRunInfo): string {
+  const lanes = run.lanes.includes("baseline") ? "" : " · 只有快通道组"
+  const status = RUN_STATUS[run.status] ?? run.status
+  return `${run.featured ? "★ 正式运行 · " : ""}${run.run_id}（${run.total} 条${lanes} · ${status}）`
 }
 
 const RUN_STATUS: Record<string, string> = {

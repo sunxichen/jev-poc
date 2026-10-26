@@ -176,6 +176,8 @@ def make_setup(
     tmp_path: Path,
     harness: AgentHarness,
     factory: Callable[[OnCase], PreparedEval],
+    *,
+    featured: str | None = None,
 ) -> Setup:
     sets_dir = tmp_path / "sets"
     if not sets_dir.exists():
@@ -193,7 +195,9 @@ def make_setup(
         now=lambda: FIXED_NOW,
     )
     app = create_app(
-        Settings(heartbeat_interval_seconds=HEARTBEAT_SECONDS), service=service, evals=evals
+        Settings(heartbeat_interval_seconds=HEARTBEAT_SECONDS, featured_eval_run=featured),
+        service=service,
+        evals=evals,
     )
     return Setup(TestClient(app), service, evals, harness, runs_dir)
 
@@ -483,6 +487,21 @@ def test_a_finished_run_loads_back_as_the_same_progress_records(
     assert snapshot["summary"] == events[-1]["data"]["summary"]
     assert restarted.client.get("/api/evals/runs/nope").status_code == 404
     assert restarted.client.get("/api/evals/runs/..%2Fsets").status_code == 404
+
+
+def test_the_featured_run_is_marked_in_the_list(
+    finished: tuple[Setup, Backends, list[dict[str, Any]]],
+    tmp_path: Path,
+    harness_factory: HarnessFactory,
+) -> None:
+    restarted = make_setup(
+        tmp_path, harness_factory([]), default_backends().factory, featured=RUN_ID
+    )
+    assert [
+        (r["run_id"], r["featured"]) for r in restarted.client.get("/api/evals/runs").json()
+    ] == [(RUN_ID, True)]
+    other = make_setup(tmp_path, harness_factory([]), default_backends().factory, featured="nope")
+    assert [r["featured"] for r in other.client.get("/api/evals/runs").json()] == [False]
 
 
 # ---------------------------------------------------------------- 参数与失败

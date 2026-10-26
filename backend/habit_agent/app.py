@@ -321,8 +321,11 @@ def create_app(
 
     @app.get("/api/evals/runs")
     def eval_runs() -> list[dict[str, Any]]:
-        """已有的评测运行（包括命令行跑出来的），新的在前。"""
-        return background.runs()
+        """已有的评测运行（包括命令行跑出来的），新的在前；`featured` 标出默认展示的那次。"""
+        return [
+            {**run, "featured": run["run_id"] == settings.featured_eval_run}
+            for run in background.runs()
+        ]
 
     @app.get("/api/evals/runs/{run_id}", response_model=None)
     def eval_run(run_id: str) -> Any:

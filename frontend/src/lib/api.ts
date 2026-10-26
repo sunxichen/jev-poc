@@ -108,6 +108,8 @@ export type EvalRunInfo = {
   lanes: string[]
   status: EvalSnapshot["status"]
   done: Record<string, number>
+  /** 默认展示的那次运行（后端配置 `featured_eval_run`）。 */
+  featured: boolean
 }
 
 export function fetchEvalSets(): Promise<ApiResult<EvalSetInfo[]>> {

@@ -85,6 +85,8 @@ class Settings(BaseSettings):
     """演示剧本；为空时用内置的 habit_agent/demo_script.yaml。"""
     clarification_timeout_seconds: float = 600.0
     """反问时等演示者回答的最长时间，超时按拿不到回答处理。"""
+    featured_eval_run: str | None = "default-formal-20261022"
+    """回合 6 默认展示的已有运行（正式报告那次）；没有在跑的评测时界面自动读回它。"""
 
     def pricing(self) -> Pricing:
         """按配置的汇率得到单价表；演示请求、技能工坊和评测都用它计价。"""
